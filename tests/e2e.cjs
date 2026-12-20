@@ -142,10 +142,14 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   // Pedestrians sitting on benches and waiting at bus stops, with their own inspector text.
   const sit = await page.evaluate(() => { const s = window.__traffic(), st = s.stats(), p = s.peds.find(q => q.state === 3); if (p) window.__viewer.onPickAgent(p); return { sitting: st.sitting, atStops: st.atStops, picked: !!p }; });
   ok(sit.sitting > 0 && sit.atStops > 0 && sit.picked && /sitting (on a bench|at a picnic table|at a bus stop)/.test(await page.textContent('#inspector')), `seated pedestrians ${JSON.stringify(sit)}`);
+  // Trams and trains: running, in the stats line, with their own inspector text.
+  const rail = await page.evaluate(() => { const s = window.__traffic(), c = s.rail?.cars.find(c => c.out < 1.2); if (c) window.__viewer.onPickAgent(c); return { trains: s.rail?.trains.length ?? 0, picked: !!c, type: c?.type }; });
+  await page.waitForTimeout(700);
+  ok(rail.trains > 0 && rail.picked && /(Tram|Locomotive|Coach|Freight wagon) · train #\d+/.test(await page.textContent('#inspector')) && /trams, \d+ trains/.test(await page.textContent('#tStats')), `trams and trains ${JSON.stringify(rail)}`);
   const [csv] = await Promise.all([page.waitForEvent('download'), page.click('#tCsv')]);
   const csvText = fs.readFileSync(await csv.path(), 'utf8');
   ok(csvText.startsWith('t,id,type,x,y,z') && csvText.split('\n').length > 10, 'trajectory csv');
-  console.log(`traffic: ${tr.veh} vehicles, ${tr.peds} pedestrians (${sit.sitting} sitting, ${sit.atStops} at bus stops), ${tr.heads} signal heads, csv ${csvText.split('\n').length - 2} rows`);
+  console.log(`traffic: ${tr.veh} vehicles, ${tr.peds} pedestrians (${sit.sitting} sitting, ${sit.atStops} at bus stops), ${tr.heads} signal heads, ${rail.trains} trams/trains, csv ${csvText.split('\n').length - 2} rows`);
 
   // Clock, weather and retro style: the Night preset runs the clock forward to 23:30 and
   // lights windows and lamps; rain wets the ground and grows puddles; retro renders offscreen.
@@ -214,6 +218,65 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   const wx = await play.evaluate(() => ({ name: window.__game.weatherName, fog: window.__viewer.weather.fog, district: document.querySelector('#hudDistrict').textContent, clock: document.querySelector('#clockTime').textContent }));
   ok(wx.name === 'fog' && wx.fog === 0.75 && /Synthburg/.test(wx.district) && /^\d\d:\d\d$/.test(wx.clock), `free-roam weather / district ${JSON.stringify(wx)}`);
   console.log(`free roam: walked ${Math.hypot(p1.x - p0.x, p1.y - p0.y).toFixed(1)} m, drove at ${(p2.speed * 3.6).toFixed(0)} km/h, parked ${p3.parked}, took over 1 of ${curb?.n} curb-parked cars`);
+
+  // Phone booth: answer the ringing phone, run the courier job's steps, get paid.
+  await play.evaluate(() => { const p = window.__game.player; p.vx = p.vy = 0; });
+  await play.waitForTimeout(200);
+  await play.keyboard.press('KeyE');
+  await play.waitForFunction(() => window.__game.player.mode === 'foot', null, { timeout: 10000 });
+  const ring = await play.evaluate(() => { const g = window.__game, b = g.jobs.boothPos, p = g.player; p.x = b.nx; p.y = b.ny; return { state: g.jobs.state, booth: g.jobs.booth.group.visible, rail: g.sim.rail?.trains.length ?? 0 }; });
+  await play.waitForTimeout(300);
+  await play.keyboard.press('KeyE');
+  await play.waitForFunction(() => window.__game.jobs.state === 'active', null, { timeout: 10000 }).catch(() => {});
+  const job = await play.evaluate(() => { const J = window.__game.jobs; return J.job && { kind: J.job.kind, n: J.job.steps.length, brief: J.job.brief, banner: document.querySelector('#bannerTitle').textContent, obj: document.querySelector('#objLabel').textContent, limit: J.job.limit }; });
+  ok(ring.state === 'ringing' && ring.booth && job?.kind === 'parcel' && job.banner === 'Courier run' && /parcel/i.test(job.obj) && job.limit > 30, `phone job ${JSON.stringify([ring, job])}`);
+  for (let k = 0; k < (job?.n ?? 0); k++) {
+    await play.evaluate(() => { const g = window.__game, J = g.jobs.job, s = J.steps[J.i], p = g.player; p.x = s.x; p.y = s.y; p.h = s.h; });
+    await play.waitForFunction(k => !window.__game.jobs.job || window.__game.jobs.job.i > k, k, { timeout: 10000 }).catch(() => {});
+  }
+  const paid = await play.evaluate(() => ({ money: window.__game.money, state: window.__game.jobs.state, done: window.__game.jobs.done, hud: document.querySelector('#moneyVal').textContent }));
+  ok(paid.done === 1 && paid.money > 0 && paid.state === 'idle', `job paid ${JSON.stringify(paid)}`);
+
+  // Classic mode (K): the tank is parked somewhere, a shot knocks a pedestrian down and
+  // raises the heat, police cars come, an arrest sends the player back to the booth.
+  await play.keyboard.press('KeyK');
+  await play.waitForFunction(() => window.__game.classic.on, null, { timeout: 5000 }).catch(() => {});
+  const cl = await play.evaluate(() => {
+    const g = window.__game, C = g.classic, p = g.player;
+    const q = g.sim.peds.find(q => !q.seat) ?? g.sim.peds[0];
+    p.x = q.x - 5; p.y = q.y; p.yaw = 0; q.x = p.x + 5; q.y = p.y; C.cool = 0;
+    C.fire();
+    return { on: C.on, tank: C.tank && { where: C.tank.where, x: Math.round(C.tank.x), y: Math.round(C.tank.y) }, hud: !document.querySelector('#classicHud').hidden };
+  });
+  await play.waitForTimeout(500);
+  await play.evaluate(() => { window.__game.classic.cool = 0; });
+  await play.keyboard.press('KeyQ');
+  const shot = await play.evaluate(() => ({ downed: window.__game.classic.downed.length, heat: window.__game.classic.heat, shots: window.__game.classic.stats.shots }));
+  ok(cl.on && cl.hud && cl.tank && shot.downed >= 1 && shot.shots === 2 && shot.heat >= 0.6, `classic mode, pistol ${JSON.stringify([cl, shot])}`);
+  await play.evaluate(() => { const C = window.__game.classic; C.heat = 2.5; C.seen = 0; });
+  const chase = await play.waitForFunction(() => window.__game.classic.police.some(u => u.drv.speed > 1), null, { timeout: 60000 }).then(() => true).catch(() => false);
+  const pol = await play.evaluate(() => ({ units: window.__game.classic.police.length, badges: document.querySelectorAll('#heatBadges b.on').length }));
+  ok(chase && pol.units >= 1 && pol.badges === 2, `police chase ${JSON.stringify(pol)}`);
+  await play.evaluate(() => window.__game.classic.bust('arrest'));
+  await play.waitForFunction(() => !window.__game.classic.down, null, { timeout: 30000 }).catch(() => {});
+  const back = await play.evaluate(() => { const g = window.__game, b = g.jobs.boothPos, p = g.player; return { heat: g.classic.heat, units: g.classic.police.length, d: Math.hypot(p.x - b.x, p.y - b.y), arrests: g.classic.stats.arrests }; });
+  ok(back.heat === 0 && back.units === 0 && back.d < 4 && back.arrests === 1, `arrest and respawn ${JSON.stringify(back)}`);
+  // The tank: get in (heat 3), turn the turret, fire the gun.
+  await play.evaluate(() => { const g = window.__game, t = g.classic.tank, p = g.player; if (!t) return; p.x = t.x - Math.sin(t.yaw) * (t.W / 2 + 0.6); p.y = t.y + Math.cos(t.yaw) * (t.W / 2 + 0.6); p.h = t.h; });
+  await play.keyboard.press('KeyE');
+  await play.waitForFunction(() => window.__game.player.car?.type === 'tank', null, { timeout: 10000 }).catch(() => {});
+  await play.keyboard.down('KeyZ');
+  await play.waitForFunction(() => Math.abs(window.__game.player.car?.turretYaw ?? 0) > 0.05, null, { timeout: 15000 }).catch(() => {});
+  await play.keyboard.up('KeyZ');
+  await play.evaluate(() => { window.__game.classic.cool = 0; });
+  await play.keyboard.press('KeyQ');
+  await play.waitForTimeout(300);
+  await play.screenshot({ path: path.join(outDir, 'e2e_classic_tank.png') });
+  const tank = await play.evaluate(() => { const g = window.__game, C = g.classic; return { car: g.player.car?.type, heat: C.heat, turret: g.player.car?.turretYaw ?? 0, fired: C.stats.shells }; });
+  ok(tank.car === 'tank' && tank.heat >= 3 && Math.abs(tank.turret) > 0.05 && tank.fired > 0, `tank ${JSON.stringify(tank)}`);
+  await play.keyboard.press('KeyK');
+  ok(await play.evaluate(() => window.__game.classic.on), 'classic mode stays on while in the tank');
+  console.log(`jobs and classic mode: earned $${paid.money}, tank at ${cl.tank?.where} (${cl.tank?.x}, ${cl.tank?.y}), ${pol.units} police unit(s), ${ring.rail} trains/trams running`);
   await play.close();
 
   // Bundle round trip, offline: a fresh page with all network blocked rebuilds the same mesh.

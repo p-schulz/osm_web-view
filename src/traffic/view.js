@@ -7,6 +7,7 @@ import { glowTexture } from '../materials.js';
 
 const SEM = {
   car: 0x00008e, van: 0x00008e, truck: 0x000046, bus: 0x003c64,
+  tram: 0x005064, loco: 0x005064, coach: 0x005064, wagon: 0x005064, tank: 0x000046,
   person: 0xdc143c, light: 0xfaaa1e, pole: 0x999999,
 };
 const SHIRTS = [0x2f4f6f, 0x8b2f2f, 0xd9d4c7, 0x3d5c3a, 0x6a4c93, 0xc28a2c, 0x1f1f1f, 0x4f7fa8];
@@ -20,6 +21,8 @@ const LAMP = { r: new THREE.Color(0xff2a1a), a: new THREE.Color(0xffb000), g: ne
 function vehicleParts(v) {
   const L = v.L, W = v.W, H = v.H, P = [];
   const box = (m, c, cx, cy, cz, sx, sy, sz) => P.push([m, c, cx, cy, cz, sx, sy, sz]);
+  if (v.rail) return railParts(v, P, box);
+  if (v.type === 'tank') return tankParts(v, P, box);
   if (v.type === 'car') {
     box('paint', 'body', 0, 0.52, 0, L, 0.5, W);
     box('glass', null, -0.06 * L, (0.77 + H - 0.07) / 2, 0, 0.52 * L, H - 0.07 - 0.77, W * 0.88);
@@ -39,6 +42,12 @@ function vehicleParts(v) {
     box('paint', 'cargo', -1.25, (0.95 + H) / 2, 0, L - 2.6, H - 0.95, W);
     box('dark', null, -0.4, 0.72, 0, L - 1.2, 0.32, W * 0.7);
   }
+  // Police: a dark band along the doors and a light bar on the roof.
+  if (v.police) {
+    box('dark', null, 0, 0.66, 0, L * 1.004, 0.2, W * 1.012);
+    box('head', 'sirenL', -0.08 * L, H + 0.07, -0.3, 0.32, 0.14, 0.56);
+    box('head', 'sirenR', -0.08 * L, H + 0.07, 0.3, 0.32, 0.14, 0.56);
+  }
   // Lights (rear: brake, front: head).
   const ly = v.type === 'car' ? 0.68 : 0.9;
   for (const s of [-1, 1]) {
@@ -57,6 +66,71 @@ function vehicleParts(v) {
   }
   for (const [x, y, z, rr, w] of wheels) {
     mats.push({ mat: 'wheel', c: null, local: m.clone().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion(), new THREE.Vector3(2 * rr, 2 * rr, w)) });
+  }
+  return mats;
+}
+// Tank: tracks, hull and a turret with its gun (turret parts turn with v.turretYaw about
+// the turret ring at x = -0.4).
+function tankParts(v, P, box) {
+  const L = v.L, W = v.W;
+  const turret = [];
+  const tbox = (...a) => { turret.push(P.length); box(...a); };
+  for (const s of [-1, 1]) {
+    box('dark', null, 0, 0.5, s * (W / 2 - 0.4), L, 0.95, 0.8);
+    for (let i = 0; i < 6; i++) box('wheel', null, -L / 2 + 0.9 + i * (L - 1.8) / 5, 0.42, s * (W / 2 + 0.01), 0.62, 0.62, 0.06);
+  }
+  box('paint', 'body', 0.1, 1.2, 0, L * 0.94, 0.55, W * 0.98);
+  box('paint', 'body', L / 2 - 0.55, 0.85, 0, 0.9, 0.55, W * 0.6);
+  tbox('paint', 'cargo', -0.5, 1.82, 0, 3.0, 0.72, 2.5);
+  tbox('dark', null, -1.3, 2.23, 0.55, 0.7, 0.12, 0.7);
+  tbox('dark', null, 1.0 + 2.1, 1.86, 0, 4.2, 0.22, 0.22);
+  tbox('dark', null, 1.15, 1.86, 0, 0.5, 0.42, 0.5);
+  for (const s of [-1, 1]) box('head', null, L / 2 + 0.01, 1.1, s * (W / 2 - 0.5), 0.03, 0.12, 0.22);
+  const q = new THREE.Quaternion();
+  return P.map(([mat, c, cx, cy, cz, sx, sy, sz], i) => ({ mat, c, turret: turret.includes(i), local: new THREE.Matrix4().compose(new THREE.Vector3(cx, cy, cz), q, new THREE.Vector3(sx, sy, sz)) }));
+}
+// Rail cars: tram sections, locomotives, coaches and freight wagons on two bogies. The lead
+// car (lights on) carries head lights at the front and the cab glass; the last car the tail
+// lights. Wheels sit on standard gauge.
+function railParts(v, P, box) {
+  const L = v.L, W = v.W, H = v.H, lead = !v.lightsOff, last = v.last;
+  const tram = v.type === 'tram', r = tram ? 0.34 : 0.46, floor = tram ? 0.38 : 1.05;
+  if (tram) {
+    box('paint', 'body', 0, (floor + H - 0.25) / 2, 0, L, H - 0.25 - floor, W);
+    box('glass', null, 0, 1.95, 0, L * 0.96, 1.05, W + 0.03);
+    box('paint', 'cargo', 0, H - 0.12, 0, L * 0.94, 0.24, W * 0.84);
+    box('dark', null, 0.1 * L, H + 0.05, 0, L * 0.3, 0.2, W * 0.5);
+    if (lead) { box('glass', null, L / 2 + 0.005, 2.0, 0, 0.04, 1.3, W * 0.9); box('dark', null, -0.15 * L, H + 0.3, 0, 1.6, 0.12, 0.5); }
+  } else if (v.type === 'loco') {
+    box('paint', 'body', 0, (floor + H - 0.2) / 2, 0, L, H - 0.2 - floor, W);
+    box('paint', 'cargo', 0, H - 0.1, 0, L * 0.94, 0.2, W * 0.9);
+    for (const x of [-0.25, 0, 0.25]) box('dark', null, x * L, H + 0.02, 0, 1.4, 0.12, W * 0.55);
+    box('glass', null, L / 2 + 0.005, 3.0, 0, 0.04, 0.8, W * 0.86);
+    box('glass', null, L / 2 - 1.4, 3.0, 0, 1.6, 0.6, W + 0.03);
+    box('dark', null, 0, floor - 0.15, 0, L * 0.9, 0.3, W * 0.8);
+  } else if (v.type === 'coach') {
+    box('paint', 'body', 0, (floor + H - 0.25) / 2, 0, L, H - 0.25 - floor, W);
+    box('glass', null, 0, 2.55, 0, L * 0.9, 0.8, W + 0.03);
+    box('paint', 'cargo', 0, H - 0.12, 0, L * 0.96, 0.25, W * 0.92);
+    box('dark', null, 0, floor - 0.15, 0, L * 0.9, 0.3, W * 0.8);
+    if (lead) box('glass', null, L / 2 + 0.005, 2.6, 0, 0.04, 0.9, W * 0.86);
+  } else {
+    box('dark', null, 0, floor - 0.1, 0, L, 0.3, W * 0.95);
+    box('paint', 'body', 0, (floor + 0.05 + H - 0.5) / 2, 0, L - 0.4, H - 0.5 - floor - 0.05, W * 0.96);
+  }
+  const ly = tram ? 0.8 : 1.3;
+  for (const s of [-1, 1]) {
+    if (lead) box('head', null, L / 2 + 0.012, ly, s * (W / 2 - 0.3), 0.03, 0.14, 0.3);
+    if (last) box('tail', null, -L / 2 - 0.012, ly, s * (W / 2 - 0.3), 0.03, 0.14, 0.3);
+  }
+  const mats = [], q = new THREE.Quaternion();
+  for (const [mat, c, cx, cy, cz, sx, sy, sz] of P) mats.push({ mat, c, local: new THREE.Matrix4().compose(new THREE.Vector3(cx, cy, cz), q, new THREE.Vector3(sx, sy, sz)) });
+  const bog = tram ? L / 2 - 2 : L / 2 - 3, ax = tram ? 0.9 : 1.25;
+  for (const b of [-bog, bog]) {
+    mats.push({ mat: 'dark', c: null, local: new THREE.Matrix4().compose(new THREE.Vector3(b, r + 0.05, 0), q, new THREE.Vector3(2 * ax + 2 * r, 0.5, 1.9)) });
+    for (const x of [b - ax, b + ax]) for (const s of [-1, 1]) {
+      mats.push({ mat: 'wheel', c: null, local: new THREE.Matrix4().compose(new THREE.Vector3(x, r, s * 0.78), q, new THREE.Vector3(2 * r, 2 * r, 0.16)) });
+    }
   }
   return mats;
 }
@@ -153,6 +227,7 @@ export class TrafficView {
     this.marker.visible = false;
     viewer.scene.add(this.marker);
     this._m = new THREE.Matrix4(); this._b = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._e = new THREE.Euler(0, 0, 0, 'YZX');
+    this._tm = new THREE.Matrix4(); this._tr = new THREE.Matrix4(); this._tt = new THREE.Matrix4();
     this._p = new THREE.Vector3(); this._s = new THREE.Vector3(); this._c = new THREE.Color(); this._c2 = new THREE.Color();
   }
 
@@ -230,7 +305,8 @@ export class TrafficView {
     const P = this.pools;
     for (const p of Object.values(P)) p.begin();
     if (sim) {
-      this.drawVehicles(extra?.vehicles ? [...sim.vehicles, ...extra.vehicles] : sim.vehicles, alpha);
+      const rail = sim.rail?.cars ?? [];
+      this.drawVehicles([...sim.vehicles, ...rail, ...(extra?.vehicles ?? [])], alpha);
       this.drawPeds(extra?.peds ? [...sim.peds, ...extra.peds] : sim.peds, alpha);
       this.drawLamps(sim);
     }
@@ -249,24 +325,31 @@ export class TrafficView {
 
   drawVehicles(list, alpha) {
     const P = this.pools, c = this._c, white = this._c2.set(0xffffff);
+    const flick = performance.now() / 1000 * 3.5;
     for (const v of list) {
       v._parts ??= vehicleParts(v);
       const pitch = v.ppitch + (v.pitch - v.ppitch) * alpha;
       const scale = 1 - Math.min(1, v.out / 1.2);
       const base = this.basis(v, alpha, v.pyaw, v.yaw, pitch, scale);
       const sem = this.semantic ? c.set(SEM[v.type]) : null;
+      if (v.turretYaw) this._tm.makeTranslation(-0.4, 0, 0).multiply(this._tr.makeRotationY(v.turretYaw)).multiply(this._tt.makeTranslation(0.4, 0, 0));
       for (const part of v._parts) {
-        const m = this._m.multiplyMatrices(base, part.local);
+        const m = part.turret && v.turretYaw ? this._m.multiplyMatrices(base, this._tm).multiply(part.local) : this._m.multiplyMatrices(base, part.local);
         let col;
         if (sem) col = sem;
-        else if (part.mat === 'paint') col = c.set(part.c === 'cargo' ? (v.cargo ??= v.type === 'truck' ? v.color : 0xe8e8e8) : v.type === 'truck' ? 0xd0d0d0 : v.color);
+        else if (v.wreck && part.mat !== 'wheel') col = c.set(part.mat === 'paint' ? 0x2f2a26 : 0x141414);
+        else if (part.mat === 'paint') col = c.set(part.c === 'cargo' ? (v.cargo ??= v.type === 'truck' ? v.color : v.rail ? 0xa9aeb3 : 0xe8e8e8) : v.type === 'truck' ? 0xd0d0d0 : v.color);
+        else if (part.c === 'sirenL' || part.c === 'sirenR') {
+          const on = v.siren && (Math.floor(flick + (v.id & 3) * 0.25) % 2 === 0) === (part.c === 'sirenL');
+          col = c.set(on ? (part.c === 'sirenL' ? 0x3060ff : 0xff3030) : part.c === 'sirenL' ? 0x10183a : 0x3a1010);
+        }
         else if (part.mat === 'tail') col = c.set(v.brake ? (this.night > 0.3 ? 0xff5040 : 0xff1a10) : this.night > 0.3 && !v.lightsOff ? 0xc8140c : 0x5a0f0c);
         else if (part.mat === 'head') col = c.set(0xfff4d6);
         else col = white;
         P[part.mat].push(m, col, v);
       }
-      if (this.night > 0.15 && !v.lightsOff && !this.semantic) {
-        const len = v.type === 'bus' || v.type === 'truck' ? 18 : 15;
+      if (this.night > 0.15 && !v.lightsOff && !v.wreck && !this.semantic) {
+        const len = v.rail ? 24 : v.type === 'bus' || v.type === 'truck' ? 18 : 15;
         this.beamLocal.makeScale(len, 1, v.W * 2.6).setPosition(v.L / 2 + len / 2 - 0.3, 0.07, 0);
         P.beam.push(this._m.multiplyMatrices(base, this.beamLocal), white, v);
       }
@@ -279,10 +362,11 @@ export class TrafficView {
     const local = new THREE.Matrix4();
     for (const p of list) {
       const k = p.size;
-      const base = this.basis(p, alpha, p.pyaw, p.yaw, 0, p.scale * k).clone();
+      // A knocked-down pedestrian (fall 0..1) tips over forward and lies flat.
+      const base = this.basis(p, alpha, p.pyaw, p.yaw, p.fall ? -p.fall * Math.PI / 2 : 0, p.scale * k).clone();
       // States: 0 walking, 1 waiting to cross, 2 crossing, 3 sitting, 4 waiting at a stop,
       // 5 / 6 walking to / from a seat.
-      const walking = p.state === 0 || p.state === 2 || p.state === 5 || p.state === 6;
+      const walking = !p.fall && (p.state === 0 || p.state === 2 || p.state === 5 || p.state === 6);
       const sw = walking ? Math.sin(p.gait) * 0.5 : 0;
       const shirt = this.semantic ? SEM.person : (p.shirtHex ?? SHIRTS[p.shirt % SHIRTS.length]);
       const trousers = this.semantic ? SEM.person : TROUSERS[p.id % TROUSERS.length];
@@ -357,9 +441,9 @@ export class TrafficView {
   updateMarker(sim, alpha) {
     const a = this.selected;
     if (!a || !sim) { this.marker.visible = false; return; }
-    const alive = a.ty ? sim.vehicles.includes(a) : sim.peds.includes(a);
+    const alive = a.rail ? !!sim.rail?.cars.includes(a) : a.ty ? sim.vehicles.includes(a) : sim.peds.includes(a);
     if (!alive) { this.marker.visible = false; return; }
-    const isV = !!a.ty;
+    const isV = !!a.ty || !!a.rail;
     const L = isV ? a.L : 0.7, W = isV ? a.W : 0.7, H = isV ? a.H : 1.8 * a.size;
     const base = this.basis(a, alpha, a.pyaw, a.yaw, isV ? a.pitch : 0, 1);
     const local = new THREE.Matrix4().compose(new THREE.Vector3(0, H / 2, 0), new THREE.Quaternion(), new THREE.Vector3(L + 0.4, H + 0.3, W + 0.4));

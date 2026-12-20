@@ -459,11 +459,40 @@ draws it with instanced meshes (`src/traffic/view.js`). Panel: *Traffic*.
   inspector shows "sitting on a bench", "waiting at a bus stop" and the time left. The
   trajectories CSV has them with speed 0 (height 1.3 m when seated). Free-roam vehicles do
   not push them aside.
+- **Trams and trains.** `src/traffic/rail.js` runs them on the rail network, with their own
+  random stream (road traffic stays as it was for a seed).
+  - The generator turns each rail edge into a link along its running line: on the rail top,
+    flush with the road on street track and at level crossings. It also records mapped stops
+    (`railway=stop|halt|station|tram_stop`, stop positions), dead ends (border entries and
+    buffer stops) and level crossings (rail edge ends on a road node).
+  - Trains per class: one per 350 m of tram track, 500 m of light rail, 900 m of subway and
+    1,200 m of main line, scaled by the vehicle density. Tram: three 10 m sections at up to
+    43 km/h. Light rail: two 14 m sections. Main line: a locomotive and four coaches at up to
+    90 km/h, or (35 %) a locomotive and five freight wagons. Narrow gauge, preserved and
+    subway trains have their own sets.
+  - Trains enter at border ends from outside the area and leave the same way. At a buffer
+    stop inside the area they fade in, or wait and fade out. At a junction they take the
+    straightest continuation within 50° (30 % the second one). On double track they keep to
+    the right-hand track (`railway:tracks` / `tracks`).
+  - Speed is the most that still stops in time for: the train ahead (6 m), anything on the
+    track (road vehicles, the free-roam player, 3 m), a mapped stop (dwell 15–30 s), and the
+    end of the line. Single track works in blocks: a train reserves the sections ahead, and a
+    train facing a reservation in the other direction waits at the section boundary. A train
+    still nose to nose with another after 25 s fades out.
+  - Street track with one running line follows the road lane it lies in, so trams run with
+    the cars beside them (`railway:preferred_direction` overrides it). Oncoming cars pass a
+    tram in their own lane; cars on the track queue behind it.
+  - Level crossings close (an obstacle box across the road) while a train is within about
+    10 s (at least 60 m) or on the crossing. Vehicles already on the crossing clear it, and
+    no vehicle enters the area where a road ends at a closed crossing.
 - **Output.** *Trajectories CSV* writes agent states at 10 Hz in the GLB frame (x east, y
   north, z up, origin at the search point): `t, id, type, x, y, z, yaw, pitch, speed,
-  length, width, height`, for about the last 10 minutes. In the semantic view, vehicles,
-  persons, signal heads and poles use the Cityscapes colours (car 0,0,142; truck 0,0,70; bus
-  0,60,100; person 220,20,60; traffic light 250,170,30; pole 153,153,153). Click an agent
+  length, width, height`, for about the last 10 minutes. Trams and trains are written per
+  car (`tram`, `train`). In the semantic view, vehicles, persons, signal heads and poles use
+  the Cityscapes colours (car 0,0,142; truck 0,0,70; bus 0,60,100; train and tram 0,80,100;
+  person 220,20,60; traffic light 250,170,30; pole 153,153,153). The stats line counts
+  trams, trains and crossing closures; the inspector shows a rail car's line, car number,
+  speed and what it waits for. Click an agent
   to follow its state in the inspector. Traffic is not part of the GLB/OBJ exports. Bundles
   store the traffic settings and seed.
 - **Cost.** Monaco ±600 m with about 300 vehicles and 900 pedestrians simulates 300 s in
@@ -492,6 +521,10 @@ place search and bundle/OSM file loading.
 | R | retro pixel style on / off |
 | V | hide / show trees |
 | M, P, H | minimap, pause traffic, hide the key help |
+| E at the booth | answer the phone (a job) |
+| K | classic mode on / off |
+| Q | classic mode: fire the pistol (on foot) or the tank gun |
+| Z / X | classic mode: turn the tank turret |
 
 - **On foot:** 1.7 m/s walking, 5 m/s running. You slide along building walls, and vehicles
   push you aside.
@@ -513,9 +546,65 @@ place search and bundle/OSM file loading.
   HUD and the minimap show the current district and the borders.
 - **Camera:** north up, straight down by default. It rises with speed and looks ahead in the
   direction of travel.
+- **Trams and trains** run as in the generator view. They are solid, stop for a player
+  standing or parked on the track, and show as teal dots on the minimap.
 
-It is an original mode with genre mechanics (top-down camera, walking, taking over vehicles).
-It uses no names, art or assets from any existing game.
+**Phone booth jobs** (`src/play/jobs.js`). A booth stands on the sidewalk next to the start
+point, off the lanes. While it rings, its lamp flashes, the minimap marks it and an arrow at
+the screen edge points to it. Walk up and press E to take a job:
+
+| Job | What to do | Clock |
+| --- | --- | --- |
+| Courier run | collect a parcel on a sidewalk 60–220 m away, take it to another 120–320 m further | distance / 4.5 m/s + 60 s |
+| Car delivery | take a car parked at the curb (its colour and type in the briefing), drive it to a garage marker on a road 150–350 m away and stop there | about 75 s plus driving time |
+| Checkpoint run | three road markers 90–170 m apart, each with its own clock | distance / 8 m/s + 15 s each (35 s for the first) |
+
+The first call is always a courier run. Briefings name places by the nearest street name
+within 40 m, else by distance and direction from the booth and the district. The target has a
+light column and a pulsing ring, a marker on the minimap (pinned to the rim when far away)
+and an edge arrow with the distance; the clock runs at the top. Pay is about $150–500,
+depending on the distance. A delivered car is driven into the garage (you step out, it fades). A job fails
+when the clock runs out, when the car is wrecked, or on arrest or knock-out. The phone rings
+again 6 s after each job.
+
+**Classic mode** (start-screen checkbox, *Free roam in classic mode* under *Free roam ↗* on
+the generator page, or K in the game; `src/play/classic.js`). Police, heat, a pistol and a tank:
+- **Heat** 0–5 (badges at the top right; they blink while the police see you). Crimes add to
+  it (doubled, and at least 0.6, when the police are within 45 m): a shot fired 0.1, a pedestrian knocked down
+  0.6, a vehicle wrecked 0.7, ramming at speed 0.15, taking a car from the traffic in sight
+  of the police 1, hurting the police or their cars 1. Taking the tank sets heat 3. Heat
+  cools by about one level per 8 s once no officer has seen you for 25 s.
+- **Police.** One car per heat level comes in from 90–170 m away with flashing lights. The
+  cars use the same driving physics as you and follow an A* route over a 2 m navigation grid
+  (lanes cheapest, then paved ground, then open ground; buildings, trunks, posts and cars
+  parked at the curb blocked); close up they drive straight at you. Stuck, they back up and
+  try a few metres to the side. When you are on foot or stopped within 14 m, an officer gets
+  out and runs after you (5.3 m/s, slightly faster than you run). Caught on foot, or stopped
+  in a vehicle with an officer at the door: *Arrested*. They do not shoot. Officers who lose
+  you to a fast car run back to theirs. Cars no longer needed drive off and fade.
+- **Pistol** (Q, on foot): 30 m, auto-aim within 12° of where you face, stopped by buildings,
+  a tracer and a muzzle flash. Pedestrians and officers hit fall over and fade after a few
+  seconds; there is no blood. Vehicles take 22 points per hit.
+- **Damage.** Vehicles have hit points (car 100, van 130, bus and truck 220, police 140,
+  tank 2,500). Collisions above 3 m/s damage both sides. At zero a vehicle burns for 2 s (4 s
+  with you in it: get out) and explodes: a fireball, smoke, a 6 m blast that knocks people
+  down and damages vehicles, and a smoking wreck that stays. Wrecked traffic leaves the
+  simulation. In classic mode a car hitting a pedestrian above 4 m/s knocks them down instead
+  of stopping.
+- **Health** 100: vehicles hitting you on foot above 3 m/s and blasts hurt, and it comes back
+  slowly after 8 s without damage. At zero: *Knocked out*.
+- **Arrested / Knocked out.** The job fails, you pay a fine (10 %, at least $100) or a
+  hospital bill ($150 + 5 %), and you start again on foot at the booth with no heat.
+- **The tank.** Classic mode parks one in the generated region: in a military area if there is
+  one, else industrial land, else a parking lot, else open paved or green ground, at least
+  60 m from the booth and with room for its 7.4 × 3.6 m footprint. The minimap marks it.
+  It turns on the spot, tops out at 40 km/h, shoves parked cars and wrecks aside and crushes
+  what it runs into. Z / X turn the turret, Q fires a shell (70 m/s, 90 m range, every 1.4 s)
+  that explodes on buildings, vehicles or people with a 7 m blast.
+
+It is an original mode with genre mechanics (top-down camera, walking, taking over vehicles,
+phone jobs, heat and police). It uses no names, characters, text, art or assets from any
+existing game.
 
 ## Time of day and weather
 
@@ -826,6 +915,18 @@ typed ones keep theirs. Signs: every source produces signs, the stop sign and th
 forward-only 70 stand on the right of northbound traffic facing south, the derived 30 signs
 stand on the right for both directions, and plates hang 1.8–3.2 m above the ground.
 
+Trams and trains (Node, synthetic set, flat and on terrain): trains spawn, leave the area and
+close the level crossings, at least 40 % of them are moving on average, no rail car overlaps a
+road vehicle or another train (oriented boxes, every 0.3 s), and trams overlap road vehicles
+at most twice. The e2e test picks a rail car (inspector text) and checks the stats line.
+
+Free roam jobs and classic mode (e2e): the booth rings, E answers it, the courier job runs
+through its steps and pays; K switches classic mode on, the tank is placed, a shot knocks a
+pedestrian down and raises the heat, at heat 2 a police car arrives and drives (two badges
+lit), an arrest sends the player back to the booth with no heat or police, and the tank can be
+entered (heat 3), its turret turned and its gun fired. Classic mode stays on while you sit in
+the tank.
+
 Traffic (Node): on the synthetic set (300 s at triple vehicle density, also on terrain) and on
 Monaco ±600 m (300 s), the test checks that connector endpoints and conflicts are consistent
 and crosswalk references valid. It also checks that no vehicle enters on red and no pedestrian
@@ -875,11 +976,18 @@ district overlay, and in free roam checks the time key, the weather key and the 
 - **Areas.** `area:highway` outlines of carriageways (detailed road-surface mapping) are not
   used to replace the generated ribbons. Areas are not clipped against roads that cross them.
 - **Traffic.** Vehicles do not change lanes; the lane is fixed by the connector taken at the
-  previous junction. There is no overtaking, no parking manoeuvre, no cyclists and no trams.
+  previous junction. There is no overtaking, no parking manoeuvre and no cyclists.
   Buses do not stop at bus stops, and the people waiting there do not board: they leave after
   a while. Signals run fixed time. Where carriageways overlap in OSM, or a connector
   through a junction cluster crosses itself, vehicles can overlap. Rare deadlocks are broken
   after 60–100 s (counted as "gridlock breaks"). Vehicles stuck for 150 s are removed.
+- **Trams and trains.** Routes are random walks over the track, not timetabled lines. There
+  are no signals on the track, and passing loops on single track are not used for planned
+  crossings: an opposing train waits or, after 25 s nose to nose, fades out. Stops come only
+  from mapped stop nodes on the track; no passengers board. Trains drop out of view at the
+  area border and fade at buffer stops. Barriers at level crossings are invisible boxes (no
+  booms or lights). A tram that meets a car on its track at a junction waits; there is no
+  priority for trams at signals.
 - **Land cover and objects.** Land cover on terrain follows the ground mesh in height, and
   its outlines are exact. Overlapping land use areas of the same kind can flicker where they
   overlap. Trees are generic shapes, not species models. Fountains are flat water. Street
@@ -923,13 +1031,20 @@ district overlay, and in free roam checks the time key, the weather key and the 
   on one wall.
 - **Free roam.** Keyboard only. Simulated vehicles are not pushed by collisions; they run on
   their lanes. Poles, fences and parapets do not collide. In the top-down perspective tall
-  objects lean away from the screen centre.
+  objects lean away from the screen centre. Money is not saved between sessions.
+- **Jobs and classic mode.** Job targets are not checked for reachability (water or fenced
+  areas can lie between). Police route on a 2D grid, so bridges and the roads beneath them
+  are one layer, and they ignore one-way streets and signals. Officers on foot walk through
+  vehicles. Simulated traffic stops for police cars but is not pushed by them.
+  Shot or blasted pedestrians simply fade; nobody flees or reacts. The tank turret does not
+  aim by itself, and shells fly flat.
 - **No tiling.** One merged mesh per class, generated in one worker task. Up to about
   3 × 3 km works well; the ground mesh resolution drops to 10 m at that size.
 
 ## Possible next steps
 
-Lane changes and actuated signals; an OpenDRIVE export of the lane graph; curb extensions;
+Lane changes and actuated signals; timetabled tram and train lines with boarding passengers;
+more job kinds and a saved game; an OpenDRIVE export of the lane graph; curb extensions;
 street name signs and lettering, sign textures in the GLB; using
 `area:highway` road outlines as the carriageway surface; straight-skeleton roofs and building
 colours; rail switches, platforms and catenary; tiling across several workers for large

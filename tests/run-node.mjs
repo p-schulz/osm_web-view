@@ -446,8 +446,8 @@ function trafficChecks(c, out) {
     }
     return false;
   };
-  const pairs = new Set();
-  let maxVeh = 0, movingSum = 0, samples = 0;
+  const pairs = new Set(), railPairs = { rail: new Set(), tram: new Set(), trains: new Set() };
+  let maxVeh = 0, movingSum = 0, samples = 0, railMoving = 0, railSamples = 0;
   for (let i = 0; i < c.traffic.seconds / DT; i++) {
     sim.tick();
     if (i % 3) continue;
@@ -464,6 +464,17 @@ function trafficChecks(c, out) {
         if (!separated(a, obb(u))) pairs.add(`${v.id}:${u.id}`);
       }
     }
+    // Trams and trains: no overlap with road vehicles (level crossings close in time; street
+    // track only shared with traffic in the same direction) or with other trains.
+    if (sim.rail) {
+      for (const rc of sim.rail.cars) {
+        if (rc.out > 0.2) continue;
+        const a = obb(rc);
+        for (const v of sim.vehicles) if (Math.hypot(v.x - rc.x, v.y - rc.y) < rc.L / 2 + 6 && !separated(a, obb(v))) (rc.type === 'tram' ? railPairs.tram : railPairs.rail).add(`${rc.train}:${v.id}`);
+        for (const o of sim.rail.cars) if (o.train > rc.train && o.out < 0.2 && Math.hypot(o.x - rc.x, o.y - rc.y) < 30 && !separated(a, obb(o))) railPairs.trains.add(`${rc.train}:${o.train}`);
+      }
+      railMoving += sim.rail.trains.filter(T => T.v > 0.5).length; railSamples += sim.rail.trains.length;
+    }
     maxVeh = Math.max(maxVeh, sim.vehicles.length);
     movingSum += sim.vehicles.filter(v => v.v > 0.5).length / Math.max(1, sim.vehicles.length);
     samples++;
@@ -478,6 +489,16 @@ function trafficChecks(c, out) {
   check(s.exited + s.parked > 20 && s.pedCrossings > 20, 'traffic throughput');
   check(movingSum / samples > 0.5, 'too many vehicles standing (gridlock)');
   check(sim.vehicles.every(v => v.wait < 150), 'vehicle stuck for more than 150 s');
+  if (sim.rail) {
+    const m = sim.rail.metrics, kinds = {};
+    for (const l of T.rail.links) kinds[l.cls] = (kinds[l.cls] ?? 0) + l.len;
+    console.log(`  rail: ${T.rail.links.length} links (${Object.entries(kinds).map(([k, v]) => `${k} ${v.toFixed(0)} m`).join(', ')}), ${T.rail.crossings.length} level crossings; ` +
+      `trains spawned ${m.spawned}, left the area ${m.exited}, stops served ${m.stops}, crossing closures ${m.crossingClosures}, moving share ${(railMoving / Math.max(1, railSamples) * 100).toFixed(0)} %; ` +
+      `overlaps with road vehicles: rail ${railPairs.rail.size}, tram ${railPairs.tram.size}; between trains ${railPairs.trains.size}`);
+    check(railPairs.rail.size === 0 && railPairs.trains.size === 0, 'trains overlap road vehicles or each other');
+    check(railPairs.tram.size <= 2, `trams overlap road vehicles (${railPairs.tram.size})`);
+    if (c.name === 'synthetic') check(m.spawned >= 4 && m.exited >= 2 && m.crossingClosures > 0 && railMoving / railSamples > 0.4, 'trains run, leave the area and close level crossings');
+  }
   // Sitting on benches and waiting at bus stops: people at their spots, arriving and leaving
   // over the run, and the ones who left walking on the graph.
   if (T.seats?.length) {

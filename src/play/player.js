@@ -8,6 +8,8 @@ export const CAR_SPECS = {
   van:   { vmax: 32, acc: 3.8, brake: 9, rev: 6, wheelbase: 3.2, steer: 0.58, grip: 8 },
   bus:   { vmax: 22, acc: 1.6, brake: 6, rev: 3, wheelbase: 6.5, steer: 0.62, grip: 7 },
   truck: { vmax: 24, acc: 1.7, brake: 6, rev: 3, wheelbase: 5.0, steer: 0.58, grip: 7 },
+  // Tracked: turns on the spot (skid steering, rad/s), shoves loose vehicles aside.
+  tank:  { vmax: 11, acc: 2.4, brake: 7, rev: 4, wheelbase: 4.2, steer: 0.6, grip: 25, skid: 0.95, heavy: true },
 };
 
 // Separating-axis test of two oriented rectangles {x, y, yaw, L, W}; returns the minimal
@@ -40,6 +42,7 @@ export class Player {
     this.steer = 0;
     this.bump = 0;              // seconds since the last collision (HUD flash)
     this.wet = 0;               // road wetness 0..1: less grip and longer braking
+    this.impacts = [];          // collisions since the last read: {ref, speed, foot}
     // Rendered walker (same fields as simulated pedestrians).
     this.ped = { id: -1, size: 1.02, gait: 0, state: 1, shirt: 0, shirtHex: 0xff7a1a, scale: 1, x, y, h: this.h, px: x, py: y, ph: this.h, yaw, pyaw: yaw };
   }
@@ -81,6 +84,7 @@ export class Player {
     for (const o of others) {
       if (Math.abs(o.x - this.x) > 12 || Math.abs(o.y - this.y) > 12) continue;
       const p = obbPush(me, o);
+      if (p && (o.v ?? 0) > 3) this.impacts.push({ ref: o.ref ?? null, speed: o.v, foot: true });
       if (p && !this.world.blocked(this.x + p.x, this.y + p.y, this.h)) { this.x += p.x; this.y += p.y; me.x = this.x; me.y = this.y; }
     }
     this.h = this.surface(this.x, this.y, this.h, 1.0);
@@ -106,7 +110,8 @@ export class Player {
     // Steering eases off with speed; the handbrake loosens rear grip (drift).
     const want = ((keys.left ? 1 : 0) - (keys.right ? 1 : 0)) * S.steer / (1 + Math.abs(fwd) / 14);
     this.steer += Math.sign(want - this.steer) * Math.min(Math.abs(want - this.steer), 3.2 * dt);
-    const yawRate = (fwd * Math.tan(this.steer)) / S.wheelbase * (keys.brake ? 1.5 : 1);
+    const yawRate = S.skid ? ((keys.left ? 1 : 0) - (keys.right ? 1 : 0)) * S.skid * (fwd < -0.5 ? -1 : 1)
+      : (fwd * Math.tan(this.steer)) / S.wheelbase * (keys.brake ? 1.5 : 1);
     this.yaw += yawRate * dt;
     lat *= Math.exp(-(keys.brake ? 1.2 : S.grip * (1 - 0.45 * this.wet)) * dt);
     lat += -yawRate * fwd * dt * (keys.brake ? 0.35 : 0.05 + 0.07 * this.wet);    // a little slide out of the curve
@@ -123,6 +128,7 @@ export class Player {
       return false;
     };
     if (hit(x, y, this.yaw)) {
+      if (Math.abs(fwd) > 3) this.impacts.push({ ref: null, speed: Math.abs(fwd) });
       if (!hit(x, this.y, this.yaw)) { y = this.y; this.vy *= -0.2; }
       else if (!hit(this.x, y, this.yaw)) { x = this.x; this.vx *= -0.2; }
       else { x = this.x; y = this.y; this.vx *= -0.25; this.vy *= -0.25; }
@@ -135,6 +141,14 @@ export class Player {
       if (Math.abs((o.h ?? this.h) - this.h) > 2.5) continue;
       const p = obbPush(me, o);
       if (!p) continue;
+      const ov = o.v ?? 0, rel = (this.vx - ov * Math.cos(o.yaw)) * p.nx + (this.vy - ov * Math.sin(o.yaw)) * p.ny;
+      if (rel < -3) this.impacts.push({ ref: o.ref ?? null, speed: -rel });
+      // A heavy vehicle shoves loose ones (parked, wrecks) out of its way.
+      if (S.heavy && o.ref?.loose && !this.world.blocked(o.ref.x - p.x, o.ref.y - p.y, this.h)) {
+        o.ref.x -= p.x; o.ref.y -= p.y; o.ref.px = o.ref.x; o.ref.py = o.ref.y; o.x = o.ref.x; o.y = o.ref.y;
+        this.vx *= 0.97; this.vy *= 0.97; this.bump = 0;
+        continue;
+      }
       if (!hit(x + p.x, y + p.y, this.yaw)) { x += p.x; y += p.y; me.x = x; me.y = y; }
       const vn = this.vx * p.nx + this.vy * p.ny;
       if (vn < 0) { this.vx -= 1.3 * vn * p.nx; this.vy -= 1.3 * vn * p.ny; this.vx *= 0.7; this.vy *= 0.7; }

@@ -26,6 +26,16 @@ export function emitRails(ms, net, o, feat, surfaceH, counts, bridge) {
       xB ? RAIL_TOP * Math.min(1, Math.max(0, 1 - (L - s - zB) / RAIL_SINK)) : 0);
     const offsets = Array.from({ length: p.tracks }, (_, k) => (k - (p.tracks - 1) / 2) * TRACK_SPACING);
     const zfix = (e.index % 7) * 0.002;   // overlapping beds at switches resolve deterministically
+    // Running line for the rail simulation: rail top every 3 m, flush with the road on
+    // embedded track and next to level crossings.
+    {
+      const R = resample(pts, 3), cR = cumulative(R);
+      e.run = R.map((q, i) => {
+        const s = cR[i], flushHere = p.embedded || (xA && s < Math.min(zA, L / 2)) || (xB && s > Math.max(L - zB, L / 2));
+        return { x: q.x, y: q.y, h: flushHere ? surfaceH(q) + 0.004 : q.h + RAIL_TOP - sink(s) };
+      });
+      e.trackOffsets = offsets;
+    }
 
     // Rail heads flush with a road surface (embedded track, level crossing zones).
     const flush = (s0, s1) => {

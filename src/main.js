@@ -388,7 +388,8 @@ function updateTrafficStats(force) {
   if (!sim) { $('tStats').textContent = state.result ? 'No drivable lanes in this extent.' : ''; return; }
   const s = sim.stats();
   $('tStats').textContent = `t = ${s.t.toFixed(0)} s · ${s.vehicles} vehicles (${s.moving} moving, mean ${(s.meanSpeed * 3.6).toFixed(0)} km/h) · ` +
-    `${s.peds} pedestrians (${s.crossing} crossing, ${s.sitting} sitting, ${s.atStops} at bus stops) · ${state.result.traffic.stats.signals} signal controllers`;
+    `${s.peds} pedestrians (${s.crossing} crossing, ${s.sitting} sitting, ${s.atStops} at bus stops) · ${state.result.traffic.stats.signals} signal controllers` +
+    (sim.rail ? ` · ${s.trams} trams, ${s.trains} trains (${s.crossingClosures} crossing closures)` : '');
 }
 viewer.onTick = () => {
   const now = performance.now();
@@ -421,7 +422,7 @@ $('btn-play').addEventListener('click', () => {
       terrain: g ? { x0: g.x0, step: g.step, n: g.n, originElevation: g.originElevation, data: new Float32Array(g.data) } : null,
       traffic: trafficSettings(),
       view: { hour: viewer.clock.hour, doy: viewer.clock.doy, rate: viewer.clock.rate, rain: viewer.weather.rain, fog: viewer.weather.fog,
-        puddles: viewer.weather.puddles, wet: viewer.weather.wet, retro: $('retro').checked },
+        puddles: viewer.weather.puddles, wet: viewer.weather.wet, retro: $('retro').checked, classic: $('playClassic').checked },
     }, location.origin);
   };
   window.addEventListener('message', onMsg);
@@ -433,11 +434,18 @@ viewer.onPickAgent = agent => {
 };
 function showAgent(a) {
   const box = $('inspector');
-  const alive = sim && (a.ty ? sim.vehicles.includes(a) : sim.peds.includes(a));
+  const alive = sim && (a.rail ? !!sim.rail?.cars.includes(a) : a.ty ? sim.vehicles.includes(a) : sim.peds.includes(a));
   if (!alive) { selected = null; trafficView.select(null); box.hidden = true; return; }
   const rows = [];
   let title;
-  if (a.ty) {
+  if (a.rail) {
+    const T = sim.rail.trains.find(t => t.id === a.train);
+    const what = { tram: 'Tram', loco: 'Locomotive', coach: a.cls === 'subway' ? 'Metro car' : 'Coach', wagon: 'Freight wagon' }[a.type];
+    title = `${what} · train #${a.train}`;
+    rows.push(['line', `${a.cls.replace('_', ' ')}${a.freight ? ' (freight)' : ''} · car ${a.idx + 1} of ${a.n}`],
+      ['speed', `${(a.v * 3.6).toFixed(1)} km/h`], ['size', `${a.L.toFixed(1)} × ${a.W.toFixed(2)} × ${a.H.toFixed(2)} m`],
+      ['state', !T ? '–' : T.dying ? 'leaving service' : T.v < 0.3 ? `waiting: ${T.why}${T.dwell > 0.5 ? ` (${T.dwell.toFixed(0)} s)` : ''}` : T.why === 'free' ? 'running' : `slowing: ${T.why}`]);
+  } else if (a.ty) {
     const X = sim.P[a.link];
     title = `${a.type[0].toUpperCase() + a.type.slice(1)} · #${a.id}`;
     rows.push(['speed', `${(a.v * 3.6).toFixed(1)} km/h`], ['acceleration', `${a.a.toFixed(2)} m/s²`],

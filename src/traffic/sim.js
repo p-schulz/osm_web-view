@@ -6,6 +6,8 @@
 // blocking of the junction box, yielding at crosswalks with pedestrian anticipation.
 // Pedestrians: random walks on the walking graph, crossing rules per crosswalk kind.
 
+import { RailSim } from './rail.js';
+
 export const DT = 0.1;
 export const VEHICLE_TYPES = {
   car:   { L: [4.3, 4.9], W: 1.8,  H: 1.45, a: 1.7, b: 2.4, T: 1.15, s0: 2.0 },
@@ -81,6 +83,8 @@ export class TrafficSim {
     Object.assign(this.o, o);
     if (!this.o.vehicles) for (const v of [...this.vehicles]) this.removeVehicle(v);
     if (!this.o.peds) for (const p of [...this.peds]) this.removePed(p);
+    if (!this.o.vehicles) this.rail = null;
+    else if (!this.rail && this.T.rail?.links?.length) this.rail = new RailSim(this.T.rail, { seed: this.o.seed, vehicleDensity: this.o.vehicleDensity });
   }
 
   reset() {
@@ -112,7 +116,21 @@ export class TrafficSim {
       let bd = 900;
       for (let i = 0; i < PN.length; i += 3) { const d = (PN[i] - s.x) ** 2 + (PN[i + 1] - s.y) ** 2; if (d < bd) { bd = d; s.node = i / 3; } }
     }
+    // Trams and trains (own random stream, so road traffic stays as it was for a seed).
+    this.rail = this.o.vehicles && this.T.rail?.links?.length ? new RailSim(this.T.rail, { seed: this.o.seed, vehicleDensity: this.o.vehicleDensity }) : null;
+    this.extAll = this.external ?? [];
     if (this.o.vehicles) this.seedVehicles();
+    // Seeded road vehicles standing where a seeded train is (on a level crossing) go.
+    if (this.rail) {
+      this.rail.updateCars();
+      for (const c of this.rail.cars) {
+        const cc = Math.cos(c.yaw), cs = Math.sin(c.yaw);
+        for (const v of [...this.vehicles]) {
+          const dx = v.x - c.x, dy = v.y - c.y;
+          if (Math.abs(dx * cc + dy * cs) < c.L / 2 + v.L / 2 && Math.abs(-dx * cs + dy * cc) < c.W / 2 + v.W / 2) this.removeVehicle(v);
+        }
+      }
+    }
     if (this.o.peds) this.seedPeds();
     // Warm-up: let queues and platoons form before the first frame.
     const rec = this.o.record;
@@ -157,6 +175,8 @@ export class TrafficSim {
   tick() {
     this.updateSignals();
     if (this.o.vehicles) {
+      if (this.rail) this.rail.step(DT, this);
+      this.extAll = this.rail ? this.external.concat(this.rail.obstacles) : this.external;
       this.spawnVehicles();
       for (const v of this.vehicles) this.decide(v);
       for (const v of [...this.vehicles]) this.move(v);
@@ -231,6 +251,9 @@ export class TrafficSim {
       const ty = VEHICLE_TYPES[type];
       const { rear, lead } = this.laneRear(L);
       if (rear < ty.L[1] + 4) continue;
+      // Not into an obstacle at the lane start (a train or closed gate where a road ends at the track).
+      const x0 = L.pts[0], y0 = L.pts[1];
+      if (this.extAll.some(o => Math.abs(o.x - x0) < 30 && Math.abs(o.y - y0) < 30 && Math.hypot(o.x - x0, o.y - y0) < (o.L ?? 4) / 2 + 8)) continue;
       const v = this.makeVehicle(type, L.id, Math.min(ty.L[0], L.len - 0.1));
       v.v = Math.min(L.vmax * v.f, lead ? lead.v + 2 : L.vmax * v.f);
     }
@@ -385,11 +408,22 @@ export class TrafficSim {
   // Gap to the nearest external obstacle whose outline reaches into this vehicle's path.
   externalGap(v, look) {
     let best = Infinity;
-    for (const o of this.external) {
+    for (const o of this.extAll) {
       if (Math.abs(o.x - v.x) > look + 15 || Math.abs(o.y - v.y) > look + 15) continue;
       if (o.h != null && Math.abs(o.h - v.h) > 3) continue;
+      // A closed level crossing does not hold vehicles that are already on it (body inside the
+      // gate box, not just touching its edge after stopping there).
+      if (o.gate && Math.abs((v.x - o.x) * Math.sin(o.yaw) - (v.y - o.y) * Math.cos(o.yaw)) < o.W / 2 + v.L / 2 - 0.3 && Math.abs((v.x - o.x) * Math.cos(o.yaw) + (v.y - o.y) * Math.sin(o.yaw)) < o.L / 2 + v.W) continue;
+      // An oncoming tram on street track passes alongside unless the vehicle is on the track.
+      if (o.rail && Math.cos(o.yaw - v.yaw) < -0.5 && Math.abs((v.x - o.x) * Math.sin(o.yaw) - (v.y - o.y) * Math.cos(o.yaw)) > 0.9) continue;
+      // Sample points over the outline (every ~1.5 m along long obstacles: gates, rail cars).
       const c = Math.cos(o.yaw), s = Math.sin(o.yaw), l = o.L / 2, w = o.W / 2;
-      const pts = [[l, w], [l, -w], [-l, w], [-l, -w], [0, 0], [l, 0], [-l, 0]].map(([a, b]) => [o.x + a * c - b * s, o.y + a * s + b * c]);
+      const nA = Math.max(3, Math.ceil(o.L / 1.5) + 1), nB = Math.max(3, Math.ceil(o.W / 1.5) + 1), pts = [];
+      for (let i = 0; i < nA; i++) for (let j = 0; j < nB; j++) {
+        if (i > 0 && i < nA - 1 && j > 0 && j < nB - 1 && j !== (nB >> 1)) continue;
+        const a = -l + (2 * l * i) / (nA - 1), b = -w + (2 * w * j) / (nB - 1);
+        pts.push([o.x + a * c - b * s, o.y + a * s + b * c]);
+      }
       let base = -v.s;
       for (let k = -1; k < v.route.length && base < look; k++) {
         const X = this.P[k < 0 ? v.link : v.route[k]];
@@ -642,7 +676,7 @@ export class TrafficSim {
       prevTurn = X.kind === 'conn' && X.turn !== 'S';
       base += X.len;
     }
-    if (this.external.length) {
+    if (this.extAll.length) {
       const g = this.externalGap(v, look);
       if (g < gap) { gap = g; vl = 0; }
     }
@@ -1023,6 +1057,7 @@ export class TrafficSim {
   record() {
     const t = this.t;
     for (const v of this.vehicles) this.trail.push(t, v.id, TYPE_CODE[v.type], v.x, v.y, v.h, v.yaw, v.pitch, v.v, v.L, v.W, v.H);
+    for (const c of this.rail?.cars ?? []) this.trail.push(t, c.id, c.type === 'tram' ? 5 : 6, c.x, c.y, c.h, c.yaw, c.pitch, c.v, c.L, c.W, c.H);
     for (const p of this.peds) this.trail.push(t, p.id, 4, p.x, p.y, p.h, p.yaw, 0, p.state === 1 || p.state === 3 || p.state === 4 ? 0 : p.v, 0.5, 0.6, (p.state === 3 ? 1.3 : 1.75) * p.size);
   }
   trajectoriesCSV() { return this.trail.csv(); }
@@ -1034,6 +1069,8 @@ export class TrafficSim {
       t: this.t, vehicles: this.vehicles.length, moving, waiting,
       meanSpeed: this.vehicles.length ? sv / this.vehicles.length : 0,
       peds: this.peds.length, crossing: this.peds.filter(p => p.state === 2).length, pedWaiting: this.peds.filter(p => p.state === 1).length,
+      trams: this.rail?.trains.filter(T => T.cars[0].type === 'tram').length ?? 0, trains: this.rail?.trains.filter(T => T.cars[0].type !== 'tram').length ?? 0,
+      railStops: this.rail?.metrics.stops ?? 0, crossingClosures: this.rail?.metrics.crossingClosures ?? 0,
       sitting: this.peds.filter(p => p.state === 3).length, atStops: this.peds.filter(p => p.seat?.kind === 'stop' && (p.state === 3 || p.state === 4)).length,
       ...this.metrics,
     };
@@ -1056,7 +1093,7 @@ function divergence(A, B) {
   }
   return A.len;
 }
-export const TYPE_NAMES = ['car', 'van', 'bus', 'truck', 'pedestrian'];
+export const TYPE_NAMES = ['car', 'van', 'bus', 'truck', 'pedestrian', 'tram', 'train'];
 
 // Ring buffer of agent states, exported as CSV in the local ENU frame.
 class TrajectoryBuffer {

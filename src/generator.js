@@ -12,6 +12,7 @@ import { emitSigns } from './signs.js';
 import { emitNeon } from './neon.js';
 import { parseDistricts, buildDistricts } from './districts.js';
 import { urbanAreas } from './urban.js';
+import { buildRailGraph } from './traffic/rail.js';
 import { drape, liftOf } from './landscape.js';
 import { curbShadow, curbShadowAlong, disc, stencil, chevrons, expansionJoint, pointOff, DECAL_DH } from './decals.js';
 import { emitRails } from './rail.js';
@@ -783,6 +784,10 @@ export function generate(net, opts) {
   const traffic = o.traffic === false ? null : buildTraffic(net, o, style);
   // Seats on benches and picnic tables, and waiting spots at bus stops, for the pedestrians.
   if (traffic) traffic.seats = objects.seats ?? [];
+  // Street names per road edge (lane paths refer to their edge), for directions in free roam.
+  if (traffic) traffic.streets = net.road.edges.map(e => e.way?.tags?.name ?? e.way?.tags?.ref ?? '');
+  // Trams and trains run on the railway network.
+  if (traffic && net.rail?.edges.length) traffic.rail = buildRailGraph(net, style.leftHand);
   const fallbacks = ms.list().reduce((a, b) => a + (b.fallbacks ?? 0), 0);
   const meshes = ms.list().map(b => b.toArrays());
   const tris = {};

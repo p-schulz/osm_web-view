@@ -16,6 +16,10 @@ import { loadTerrain, HeightGrid } from '../terrain.js';
 import { readInput } from '../bundle.js';
 import { PRESET_ORDER, PRESET_LABEL, dayOfYear, formatClock } from '../lighting.js';
 import { districtIdAt, districtChain } from '../districts.js';
+import { NavGrid } from './nav.js';
+import { Effects } from './fx.js';
+import { Jobs } from './jobs.js';
+import { Classic } from './classic.js';
 
 const $ = id => document.getElementById(id);
 const viewer = new Viewer($('view'));
@@ -36,18 +40,29 @@ const game = {
   result: null, world: null, sim: null, player: null, parked: [], leftHand: false,
   half: 300, camH: 40, zoom: 1, tilt: false, paused: false, semantic: false, running: false,
   minimap: null, mapScale: 1, last: performance.now(), time: 'day', retro: false, view: null, weatherName: 'clear',
+  money: 0, jobs: null, classic: null, nav: null, fx: null, fading: [], classicStart: false,
 };
 window.__game = game;   // for automated tests
 window.__viewer = viewer;
 
 function setStatus(msg, kind = '') { const s = $('status'); s.textContent = msg; s.className = kind; }
 let flashTimer;
-function flash(msg) { const f = $('flash'); f.textContent = msg; f.hidden = false; clearTimeout(flashTimer); flashTimer = setTimeout(() => (f.hidden = true), 1800); }
+function flash(msg) { const f = $('flash'); f.textContent = msg; f.hidden = false; clearTimeout(flashTimer); flashTimer = setTimeout(() => (f.hidden = true), Math.max(1800, msg.length * 55)); }
+// Large centred message (job briefings, results, arrests).
+let bannerTimer2;
+function banner(title, sub = '', kind = '') {
+  const b = $('banner');
+  $('bannerTitle').textContent = title; $('bannerSub').textContent = sub;
+  b.className = kind; b.hidden = false;
+  clearTimeout(bannerTimer2);
+  bannerTimer2 = setTimeout(() => (b.hidden = true), Math.max(2600, sub.length * 60));
+}
 
 // ---------- loading ----------
 async function buildWorld({ raw, hasBuildings, opts, terrain, traffic, view }) {
   game.time = view?.time ?? $('startTime').value;
   game.retro = view?.retro ?? $('startRetro').checked;
+  game.classicStart = view?.classic ?? $('startClassic').checked;
   game.view = view ?? null;
   game.weatherName = view ? 'custom' : $('startWeather').value;
   setStatus('Building the world ...');
@@ -95,15 +110,39 @@ function start(result, opts, traffic) {
   game.parked = (result.objects?.parked ?? []).map((q, i) => ({
     id: -1000 - i, type: q.type, ty: VEHICLE_TYPES[q.type], L: q.L, W: q.W, H: q.H, color: q.color,
     x: q.x, y: q.y, h: q.h, yaw: q.yaw, px: q.x, py: q.y, ph: q.h, pyaw: q.yaw, pitch: 0, ppitch: 0,
-    v: 0, a: 0, out: 0, brake: 0, lightsOff: true, curb: true,
+    v: 0, a: 0, out: 0, brake: 0, lightsOff: true, curb: true, loose: true,
   }));
   viewer.setGroupVisible('car', false);
   game.camH = 40;
+  // Phone-booth jobs, and classic mode (heat, police, weapons, the tank).
+  game.nav = new NavGrid(game.world, { paths: T?.paths ?? [], parked: game.parked });
+  game.fx = new Effects(viewer.scene);
+  game.jobs = new Jobs({ game, scene: viewer.scene, flash, banner, deliverCar, districtAt: (x, y) => (game.districts ? districtIdAt(game.districts, x, y) : -1) });
+  game.classic = new Classic({ game, nav: game.nav, fx: game.fx, jobs: game.jobs, flash, banner, lanes: () => game.jobs.lanePoints() });
   buildMinimap();
   $('start').hidden = true;
-  for (const id of ['hud', 'minimap', 'keys', 'clock']) $(id).hidden = false;
+  for (const id of ['hud', 'minimap', 'keys', 'clock', 'money']) $(id).hidden = false;
   game.running = true;
-  flash('Walk to a car and press E to take it over.');
+  flash('The phone at the booth next to you is ringing. Walk up and press E to answer.');
+  if (game.classicStart) setClassic(true);
+}
+
+function setClassic(on) {
+  if (!game.classic.setEnabled(on)) return;
+  $('classicHud').hidden = !on;
+  $('classicKeys').hidden = !on;
+}
+// A delivered car is driven into the garage: the player gets out and it fades away.
+function deliverCar(car) {
+  const p = game.player;
+  if (p.mode === 'car' && p.car === car) {
+    const c = p.exit(game.leftHand);
+    if (!c) { p.mode = 'foot'; p.car = null; p.vx = p.vy = 0; }
+  }
+  const i = game.parked.indexOf(car);
+  if (i >= 0) game.parked.splice(i, 1);
+  car.lightsOff = true; car.out = 0.01;
+  game.fading.push(car);
 }
 
 // Handoff from the generator page: it posts the loaded data once we are ready.
@@ -186,7 +225,13 @@ window.addEventListener('keydown', e => {
   const k = MAP[e.code];
   if (k) { keys[k] = true; e.preventDefault(); return; }
   if (e.repeat) return;
-  if (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Enter') { toggleVehicle(); e.preventDefault(); }
+  if (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Enter') {
+    if (!game.classic?.frozen) { if (game.jobs?.state === 'ringing' && game.jobs.nearBooth()) game.jobs.answer(); else toggleVehicle(); }
+    e.preventDefault();
+  }
+  else if (e.code === 'KeyQ') game.classic?.fire();
+  else if (e.code === 'KeyK') setClassic(!game.classic.on);
+  else if (e.code === 'KeyZ' || e.code === 'KeyX') { if (game.classic) game.classic.turret = e.code === 'KeyZ' ? 1 : -1; }
   else if (e.code === 'KeyT') game.tilt = !game.tilt;
   else if (e.code === 'KeyC') setColours(!game.semantic);
   else if (e.code === 'KeyM') $('minimap').hidden = !$('minimap').hidden;
@@ -204,7 +249,10 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+') game.zoom = Math.max(0.35, game.zoom / 1.2);
   else if (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.key === '-') game.zoom = Math.min(3, game.zoom * 1.2);
 });
-window.addEventListener('keyup', e => { const k = MAP[e.code]; if (k) keys[k] = false; });
+window.addEventListener('keyup', e => {
+  const k = MAP[e.code]; if (k) keys[k] = false;
+  if ((e.code === 'KeyZ' || e.code === 'KeyX') && game.classic) game.classic.turret = 0;
+});
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 $('view').addEventListener('wheel', e => { e.preventDefault(); game.zoom = Math.min(3, Math.max(0.35, game.zoom * Math.exp(e.deltaY * 0.001))); }, { passive: false });
 
@@ -240,6 +288,7 @@ function nearestVehicle(maxD) {
   const p = game.player;
   let best = null, bd = maxD;
   for (const v of [...(game.sim?.vehicles ?? []), ...game.parked]) {
+    if (v.wreck || v.burn || v.out > 0) continue;
     if (Math.abs(v.x - p.x) > 20 || Math.abs(v.y - p.y) > 20 || Math.abs(v.h - p.h) > 2.5) continue;
     const d = distToVehicle(p.x, p.y, v);
     if (d < bd) { bd = d; best = v; }
@@ -251,48 +300,71 @@ function toggleVehicle() {
   if (p.mode === 'foot') {
     const v = nearestVehicle(2.2);
     if (!v) { flash('No vehicle within reach.'); return; }
-    if (game.parked.includes(v)) game.parked.splice(game.parked.indexOf(v), 1);
+    const fromTraffic = !game.parked.includes(v);
+    if (!fromTraffic) game.parked.splice(game.parked.indexOf(v), 1);
     else game.sim.removeVehicle(v);
     v.out = 0; v.brake = 0; v.lightsOff = false;
     p.enter(v);
-    flash(`Driving a ${v.type}.`);
+    if (v.type !== 'tank') flash(`Driving a ${v.police ? 'police car' : v.type}.`);
+    game.classic?.entered(v, fromTraffic);
   } else {
     if (p.speed > 4) { flash('Slow down to get out.'); return; }
     const car = p.exit(game.leftHand);
     if (!car) { flash('No room to get out here.'); return; }
     car.lightsOff = true;
     car.curb = false;
+    car.loose = car.type !== 'tank';
     game.parked.push(car);
   }
 }
 
 // ---------- frame ----------
-const asBox = v => ({ x: v.x, y: v.y, h: v.h, yaw: v.yaw, L: v.L, W: v.W });
+const asBox = v => ({ x: v.x, y: v.y, h: v.h, yaw: v.yaw, L: v.L, W: v.W, v: v.v ?? 0, ref: v });
+const NO_KEYS = {};
+// Everything solid that moves or can be moved: traffic, trams and trains, parked and
+// abandoned vehicles, police cars, the player's vehicle, the phone booth.
+function boxesNear(x, y, r = 25, exclude = null) {
+  const out = [], p = game.player, sim = game.sim;
+  const add = v => { if (v !== exclude && Math.abs(v.x - x) < r && Math.abs(v.y - y) < r && !(v.out >= 1.2)) out.push(asBox(v)); };
+  for (const v of sim?.vehicles ?? []) add(v);
+  for (const v of sim?.rail?.cars ?? []) add(v);
+  for (const v of game.parked) add(v);
+  for (const u of game.classic?.police ?? []) add(u.car);
+  if (p.car && p.car !== exclude) add(p.car);
+  else if (!p.car && exclude) out.push({ ...p.obstacle(), ref: null });
+  if (game.jobs) { const b = game.jobs.obstacle(); if (Math.abs(b.x - x) < r && Math.abs(b.y - y) < r) out.push(b); }
+  return out;
+}
 viewer.onTick = () => {
   const now = performance.now();
   const dt = Math.min(0.1, (now - game.last) / 1000);
   game.last = now;
   if (!game.running) return;
-  const p = game.player, sim = game.sim;
-  const others = [];
-  for (const v of sim?.vehicles ?? []) if (Math.abs(v.x - p.x) < 25 && Math.abs(v.y - p.y) < 25) others.push(asBox(v));
-  for (const v of game.parked) if (Math.abs(v.x - p.x) < 25 && Math.abs(v.y - p.y) < 25) others.push(asBox(v));
+  const p = game.player, sim = game.sim, C = game.classic;
+  const others = boxesNear(p.x, p.y, 25, p.car);
   // Substeps keep collisions solid at low frame rates.
   const steps = Math.ceil(dt / 0.02);
-  for (let i = 0; i < steps; i++) p.update(dt / steps, keys, others);
+  for (let i = 0; i < steps; i++) p.update(dt / steps, C.frozen ? NO_KEYS : keys, others);
   if (sim) {
-    sim.external = [p.obstacle(), ...game.parked.filter(v => !v.curb).map(asBox)];
+    sim.external = [p.obstacle(), ...game.parked.filter(v => !v.curb).map(asBox), ...C.police.map(u => asBox(u.car))];
     if (!game.paused) sim.step(dt);
     dodge(dt);
   }
+  C.update(dt, (x, y, ex) => boxesNear(x, y, 25, ex));
+  p.impacts.length = 0;
+  game.jobs.update(dt);
+  game.fx.update(dt);
+  for (let i = game.fading.length - 1; i >= 0; i--) { const v = game.fading[i]; v.out += dt; if (v.out >= 1.2) game.fading.splice(i, 1); }
   const near = v => Math.abs(v.x - p.x) < 220 && Math.abs(v.y - p.y) < 220;
-  const extra = { vehicles: [...game.parked.filter(near), ...(p.mode === 'car' ? [p.car] : [])], peds: p.mode === 'foot' ? [p.ped] : [] };
+  const cl = C.drawList();
+  const extra = { vehicles: [...game.parked.filter(near), ...game.fading, ...cl.vehicles, ...(p.mode === 'car' ? [p.car] : [])], peds: [...(p.mode === 'foot' && !C.frozen ? [p.ped] : []), ...cl.peds] };
   tview.update(sim, sim && !game.paused ? sim.alpha : 1, extra);
   ring.visible = p.mode === 'foot' && !game.semantic;
   ring.position.set(p.x, p.h + 0.04, -p.y);
   updateCamera(dt);
   p.wet = viewer.weather.wet;
   updateHud();
+  updateArrow();
   updateDistrict();
   drawMinimap();
 };
@@ -301,7 +373,7 @@ viewer.onTick = () => {
 function dodge(dt) {
   const p = game.player, sim = game.sim;
   const car = p.mode === 'car' ? p.car : null;
-  for (const q of sim.peds) {
+  for (const q of [...sim.peds]) {
     if (q.seat && (q.state === 3 || q.state === 4)) continue;   // sitting or waiting at a stop
     let tx = 0, ty = 0;
     if (car && Math.abs(q.x - p.x) < 16 && Math.abs(q.y - p.y) < 16) {
@@ -316,7 +388,11 @@ function dodge(dt) {
           tx = (q.ox ?? 0) - uy * s * push; ty = (q.oy ?? 0) + ux * s * push;
         }
       }
-      if (distToVehicle(q.x + (q.ox ?? 0), q.y + (q.oy ?? 0), car) < 0.25) { p.vx *= 0.4; p.vy *= 0.4; p.bump = 0; }
+      if (distToVehicle(q.x + (q.ox ?? 0), q.y + (q.oy ?? 0), car) < 0.25) {
+        // Classic mode: hit at speed, the pedestrian is knocked down; otherwise the car stops.
+        if (game.classic.on && p.speed > 4) { game.classic.knockdown(q, p.x, p.y); game.classic.crime('knockdown', q.x, q.y); p.vx *= 0.85; p.vy *= 0.85; continue; }
+        p.vx *= 0.4; p.vy *= 0.4; p.bump = 0;
+      }
     }
     const k = Math.min(1, dt * (tx || ty ? 6 : 1.2));
     q.ox = (q.ox ?? 0) + ((tx || ty ? tx : 0) - (q.ox ?? 0)) * k;
@@ -356,17 +432,57 @@ function updateHud() {
   const W = viewer.weather;
   $('clockTime').textContent = formatClock(viewer.clock.hour);
   $('clockWx').textContent = W.rain > 0.6 ? 'heavy rain' : W.rain > 0.02 ? 'rain' : W.fog > 0.3 ? 'fog' : W.puddles > 0.01 ? 'wet' : '';
-  const p = game.player;
+  const p = game.player, J = game.jobs, C = game.classic;
   if (p.mode === 'car') {
-    $('mode').textContent = `Driving · ${p.car.type}`;
+    $('mode').textContent = `Driving · ${p.car.police ? 'police car' : p.car.type}`;
     $('speed').innerHTML = `${Math.round(p.speed * 3.6)}<small>km/h</small>`;
     $('hint').textContent = p.speed > 4 ? '' : 'E to get out';
   } else {
     $('mode').textContent = 'On foot';
     $('speed').innerHTML = '';
     const v = nearestVehicle(2.2);
-    $('hint').textContent = v ? `E to take over this ${v.type}` : '';
+    $('hint').textContent = J.state === 'ringing' && J.nearBooth() ? 'E to answer the phone' : v ? `E to take over this ${v.police ? 'police car' : v.type}` : '';
   }
+  $('moneyVal').textContent = `$${game.money.toLocaleString('en')}`;
+  // Objective and clock.
+  const tg = J.target(), left = J.timeLeft();
+  $('objective').hidden = !tg || (tg.booth && J.nearBooth(6));
+  if (tg) {
+    $('objLabel').textContent = tg.label;
+    $('objTime').textContent = left != null ? `${Math.floor(Math.max(0, left) / 60)}:${String(Math.floor(Math.max(0, left) % 60)).padStart(2, '0')}` : '';
+    $('objTime').className = left != null && left < 15 ? 'low' : '';
+  }
+  if (C.on) {
+    const lv = C.level;
+    [...$('heatBadges').children].forEach((el, i) => el.classList.toggle('on', i < lv));
+    $('heat').classList.toggle('hot', lv > 0 && C.seen < 1);
+    $('healthBar').style.width = `${C.health}%`;
+    $('healthBar').className = C.health < 30 ? 'low' : '';
+    const car = p.mode === 'car' ? p.car : null;
+    $('carHp').hidden = !car;
+    if (car) { const hp = Math.max(0, C.hpOf(car)) / (car.police ? 140 : { car: 100, van: 130, bus: 220, truck: 220, tank: 2500 }[car.type] ?? 100); $('carHpBar').style.width = `${Math.round(hp * 100)}%`; }
+  }
+}
+
+// Arrow at the screen edge toward the current objective when it is off-screen.
+const _v3 = new THREE.Vector3();
+function updateArrow() {
+  const tg = game.jobs?.target(), el = $('arrow');
+  if (!tg) { el.hidden = true; return; }
+  const p = game.player, d = Math.hypot(tg.x - p.x, tg.y - p.y);
+  _v3.set(tg.x, (tg.h ?? p.h) + 1, -tg.y).project(viewer.camera);
+  const inView = _v3.z < 1 && Math.abs(_v3.x) < 0.9 && Math.abs(_v3.y) < 0.85;
+  if (inView) { el.hidden = true; return; }
+  const W = innerWidth, H = innerHeight;
+  let ax = _v3.x, ay = _v3.y;
+  if (_v3.z > 1) { ax = -ax; ay = -ay; }
+  const k = 1 / Math.max(Math.abs(ax) / 0.9, Math.abs(ay) / 0.82, 1e-6);
+  const sx = (ax * k * 0.5 + 0.5) * W, sy = (-ay * k * 0.5 + 0.5) * H;
+  el.hidden = false;
+  el.style.left = `${sx}px`; el.style.top = `${sy}px`;
+  el.style.setProperty('--rot', `${Math.atan2(-ay, ax)}rad`);
+  el.style.setProperty('--col', `#${tg.color.toString(16).padStart(6, '0')}`);
+  $('arrowDist').textContent = `${Math.round(d)} m`;
 }
 
 // ---------- minimap ----------
@@ -482,7 +598,25 @@ function drawMinimap() {
   const s = W / view;
   const dot = (x, y, col, r) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(W / 2 + ((x + half) * k - cx) * s, W / 2 + ((half - y) * k - cy) * s, r, 0, 7); ctx.fill(); };
   for (const v of game.sim?.vehicles ?? []) if (Math.abs(v.x - p.x) < 140 && Math.abs(v.y - p.y) < 140) dot(v.x, v.y, '#5aa0ff', 2.2);
-  for (const v of game.parked) if (!v.curb || (Math.abs(v.x - p.x) < 140 && Math.abs(v.y - p.y) < 140)) dot(v.x, v.y, v.curb ? '#8d939a' : '#ffd166', v.curb ? 1.6 : 2.6);
+  for (const v of game.parked) if (!v.curb || (Math.abs(v.x - p.x) < 140 && Math.abs(v.y - p.y) < 140)) dot(v.x, v.y, v.wreck ? '#4a4440' : v.curb ? '#8d939a' : '#ffd166', v.curb ? 1.6 : 2.6);
+  for (const v of game.sim?.rail?.cars ?? []) if (Math.abs(v.x - p.x) < 140 && Math.abs(v.y - p.y) < 140) dot(v.x, v.y, '#3ad1c0', 2.6);
+  const blink = Math.floor(performance.now() / 250) % 2;
+  for (const u of game.classic?.police ?? []) { dot(u.car.x, u.car.y, u.leaving ? '#8d939a' : blink ? '#ff3b3b' : '#3b6bff', 3.4); if (u.officer) dot(u.officer.x, u.officer.y, '#9fb3ff', 2); }
+  // Marked places: the tank, the booth, the current objective (pinned to the rim when far).
+  const pin = (x, y, col, r, shape) => {
+    let mx = ((x + half) * k - cx) * s, my = ((half - y) * k - cy) * s;
+    const R = W / 2 - 8, L = Math.hypot(mx, my);
+    if (L > R) { mx *= R / L; my *= R / L; }
+    ctx.fillStyle = col; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    if (shape === 'square') ctx.rect(W / 2 + mx - r, W / 2 + my - r, 2 * r, 2 * r); else ctx.arc(W / 2 + mx, W / 2 + my, r, 0, 7);
+    ctx.fill(); ctx.stroke();
+  };
+  const C = game.classic;
+  if (C?.on && C.tank && !(p.mode === 'car' && p.car === C.tank)) pin(C.tank.x, C.tank.y, '#9bb06a', 5, 'square');
+  const tg = game.jobs?.target();
+  if (game.jobs?.boothPos) pin(game.jobs.boothPos.x, game.jobs.boothPos.y, game.jobs.state === 'ringing' && blink ? '#ffd040' : '#2f7d6d', 4.5, 'square');
+  if (tg && !tg.booth) pin(tg.x, tg.y, `#${tg.color.toString(16).padStart(6, '0')}`, 6);
   // Player arrow (north up).
   ctx.save();
   ctx.translate(W / 2, W / 2);
