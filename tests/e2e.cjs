@@ -169,7 +169,7 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   const [play] = await Promise.all([page.waitForEvent('popup'), page.click('#btn-play')]);
   play.on('pageerror', e => errors.push('play: ' + e.message));
   await play.waitForFunction(() => window.__game?.running, null, { timeout: 60000 });
-  const pst = () => play.evaluate(() => { const p = window.__game.player; return { mode: p.mode, x: p.x, y: p.y, speed: p.speed, parked: window.__game.parked.length }; });
+  const pst = () => play.evaluate(() => { const p = window.__game.player; return { mode: p.mode, x: p.x, y: p.y, speed: p.speed, parked: window.__game.parked.filter(v => !v.curb).length, curb: window.__game.parked.filter(v => v.curb).length }; });
   const p0 = await pst();
   // Hold W until the walker has moved (software rendering can run at about 1 frame/s).
   await play.keyboard.down('KeyW');
@@ -194,12 +194,23 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   await play.waitForTimeout(200);
   const p3 = await pst();
   ok(p3.mode === 'foot' && p3.parked === 1, `got out ${JSON.stringify(p3)}`);
+  // A car parked at the curb by the generator can be taken over too; its static mesh is hidden.
+  const curb = await play.evaluate(() => {
+    const g = window.__game, p = g.player, v = g.parked.find(c => c.curb);
+    if (!v) return null;
+    p.x = v.x - Math.sin(v.yaw) * (v.W / 2 + 0.6); p.y = v.y + Math.cos(v.yaw) * (v.W / 2 + 0.6); p.h = v.h;
+    return { n: g.parked.filter(c => c.curb).length, hidden: !window.__viewer.groups.get('car')?.visible };
+  });
+  await play.keyboard.press('KeyE');
+  await play.waitForTimeout(200);
+  const p4 = await pst();
+  ok(curb && curb.n > 50 && curb.hidden && p4.mode === 'car' && p4.curb === curb.n - 1, `curb-parked car ${JSON.stringify([curb, p4])}`);
   await play.keyboard.press('KeyN');
   ok(await play.evaluate(() => window.__game.time) === 'dusk', 'time of day key');
   await play.keyboard.press('KeyG'); await play.keyboard.press('KeyG');
   const wx = await play.evaluate(() => ({ name: window.__game.weatherName, fog: window.__viewer.weather.fog, district: document.querySelector('#hudDistrict').textContent, clock: document.querySelector('#clockTime').textContent }));
   ok(wx.name === 'fog' && wx.fog === 0.75 && /Synthburg/.test(wx.district) && /^\d\d:\d\d$/.test(wx.clock), `free-roam weather / district ${JSON.stringify(wx)}`);
-  console.log(`free roam: walked ${Math.hypot(p1.x - p0.x, p1.y - p0.y).toFixed(1)} m, drove at ${(p2.speed * 3.6).toFixed(0)} km/h, parked ${p3.parked}`);
+  console.log(`free roam: walked ${Math.hypot(p1.x - p0.x, p1.y - p0.y).toFixed(1)} m, drove at ${(p2.speed * 3.6).toFixed(0)} km/h, parked ${p3.parked}, took over 1 of ${curb?.n} curb-parked cars`);
   await play.close();
 
   // Bundle round trip, offline: a fresh page with all network blocked rebuilds the same mesh.

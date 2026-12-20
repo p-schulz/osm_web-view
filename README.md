@@ -38,6 +38,7 @@ and drive it under a top-down camera.
 ![Monaco: paved built-up ground, districts with their limits and names](docs/districts.jpg)
 ![Rain after sunset: wet paving, puddles, rain streaks and neon glow](docs/rain.jpg)
 ![A procedural food stand on open ground at dusk, with its neon sign and glow](docs/props.jpg)
+![Parked cars on inferred street parking in Monaco, with simulated traffic in the lanes](docs/parked.jpg)
 
 ## Quick start
 
@@ -91,7 +92,7 @@ semantic GLB / view follow Cityscapes and Mapillary Vistas where the class exist
 | Class | RGB | Content |
 |---|---|---|
 | `road`, `junction` | 128, 64, 128 | carriageway ribbons, junction polygons |
-| `parking` | 250, 170, 160 | parking bands from `parking:*` / `parking:lane:*` |
+| `parking` | 250, 170, 160 | parking bands from `parking:*` / `parking:lane:*`, and inferred street parking |
 | `sidewalk` | 244, 35, 232 | raised sidewalk tops and outer faces, separately mapped `footway=sidewalk` |
 | `curb` | 196, 196, 196 | vertical curb faces between road and sidewalk |
 | `marking` | 255, 255, 255 | lane dividers, centre lines, edge lines |
@@ -107,6 +108,8 @@ semantic GLB / view follow Cityscapes and Mapillary Vistas where the class exist
 | `ground` | 152, 251, 152 | ground plane |
 | `curb_shadow` | 128, 64, 128 | soft shadow strip on the road along curbs (same colour as road) |
 | `signage` | 240, 0, 160 | neon shop signs and their boxes (also on food stands) |
+| `car` | 0, 0, 142 | parked cars and vans (procedural placement) |
+| `bicycle` | 119, 11, 32 | parked bicycles (procedural placement) |
 | `prop` | 170, 110, 50 | procedural props: food stands and carts, dumpsters, containers, pallets, crates, barrels, cones |
 
 In Unreal Engine, import the GLB with the glTF / Interchange importer. It converts the axes and
@@ -633,6 +636,44 @@ On flat ground the ground plane and all draped layers are built on a 25 m grid. 
 triangles lose depth precision once they are clipped at the near plane, and the layers lifted
 1-2 mm above them would flicker.
 
+## Parked cars and bicycles (procedural)
+
+Option *Parked cars and bicycles* (on by default). Which slots are taken, and the type and
+colour of each car, are procedural and deterministic; every car and bicycle is a feature with
+`procedural: true`.
+
+- **Street parking.** Cars stand in the parking bands of roads, at the band's orientation:
+  - parallel, every 5.9 m, about 80 % taken on mapped bands and 70 % on inferred ones;
+  - diagonal (turned 60° toward the curb, nose first) or perpendicular, every 2.6 m.
+  They face the traffic on their side of the road. Cars keep clear of crossings (5 m), bus
+  stops (13 m), traffic signals (8 m), fire hydrants, junction mouths (where the band is
+  squeezed) and buildings. 12 % are vans; vans do not use angled stalls.
+- **Inferred street parking** (option *infer street parking on residential streets*, on by
+  default). Residential streets without any `parking:*` tag get a 2 m parallel band on each
+  side. It is dropped again outside built-up areas, by the same test as inferred sidewalks.
+  A tagged width must leave room for the lanes. This widens those streets by 4 m curb to
+  curb; switch it off to keep the mapped cross-sections.
+- **Parking lots** (`amenity=parking` surfaces): stalls of 2.5 × 5 m in double rows with 6 m
+  aisles along the lot's longest edge, with painted stall lines (with the lane markings).
+  About 65 % are taken, mostly nose in.
+- **Bicycles:**
+  - through about half of the hoops of procedural bike racks;
+  - at mapped `amenity=bicycle_parking`, with hoops by `capacity`;
+  - in groups of one to three leaning against facades at the back of sidewalks.
+- **Meshes.** The same shapes as the simulated cars and vans, about 57 triangles each: body,
+  cabin glass, roof, light panels and axle blocks. They are static meshes in class `car`
+  (exported) and also come as a list (`objects.parked`).
+- **Free roam.** The static cars are hidden and every parked car becomes a vehicle you can
+  take over with E. Cars at the curb do not enter the traffic simulation's obstacle list,
+  since they stand off the lanes, until you have moved one.
+
+Monaco ±600 m gets about 1,280 parked cars (mostly inferred street parking) and 45 bicycles
+for about 75k triangles; the number of cars is capped at 4,000.
+
+The traffic simulation used to seed vehicles at full speed just before a red signal, which
+could count as a red-light entry in the first second. Seeded vehicles now start slow enough
+to stop at the line.
+
 ## Props and ground detail (procedural)
 
 Option *Props and ground detail in open spaces* (on by default, density sparse / normal /
@@ -703,6 +744,10 @@ The synthetic checks also cover:
   (80 × 80 m triangle minus the island), water / island / land points, and the free-roam
   block; on Monaco the sea share of the extent, water in the south-east and land in the
   north-west, and on terrain the sea surface at sea level with the seabed below it;
+- parked vehicles: diagonal, inferred-street and lot cars and stalls in plausible numbers,
+  no parked car on a travel or cycle lane or in a building, bicycles present, the same list
+  on a second run, and nothing with the options off; the e2e test takes over a car parked at
+  the curb in free roam;
 - procedural props: more than 20 props of at least 8 kinds and 500 decals, no prop vertex
   on a carriageway, sidewalk or building, every prop marked procedural, the same result on a
   second run, and none with the option off;
@@ -840,6 +885,11 @@ district overlay, and in free roam checks the time key, the weather key and the 
   no coastline in it, shows as land. Coastline errors in OSM (wrong direction, gaps) give a
   wrong or missing sea; there is no repair beyond joining chains and extending loose ends.
   The sea is flat, with no waves, tides or shore foam.
+- **Parked vehicles.** Placement is procedural: real parking occupancy, driveways and
+  no-parking zones that are not mapped are unknown. Inferred street parking widens residential
+  streets. There are no motorcycles, scooters or trailers, and bicycles cannot be ridden.
+  Simulated pedestrians walk through bicycles. In the generator view, simulated traffic does
+  not see parked cars (they stand off the lanes).
 - **Props.** Procedural, not mapped: they can stand where nothing stands in reality, and the
   shapes are generic. Simulated pedestrians walk through them. Wall props need building
   outlines, so files with building centres only get none there. There are no parked cars,

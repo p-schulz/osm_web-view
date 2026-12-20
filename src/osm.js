@@ -40,7 +40,7 @@ export function buildOverpassQuery(b, { buildings = true, landscape = true } = {
   way["barrier"~"^(hedge|fence|wall|city_wall|retaining_wall|guard_rail)$"](${bb});
   node["natural"="tree"](${bb});
   node["highway"~"^(street_lamp|bus_stop)$"](${bb});
-  node["amenity"~"^(bench|waste_basket|post_box|telephone)$"](${bb});
+  node["amenity"~"^(bench|waste_basket|post_box|telephone|bicycle_parking)$"](${bb});
   node["leisure"="picnic_table"](${bb});
   node["barrier"="bollard"](${bb});
   node["emergency"="fire_hydrant"](${bb});

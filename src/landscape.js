@@ -13,6 +13,8 @@ import { assembleRings, pointInRing } from './network.js';
 import { parseLength } from './profile.js';
 import { seaAreas } from './coast.js';
 import { emitProps } from './props.js';
+import { emitParked, bikeMesh, BIKE_COLOURS } from './parked.js';
+import { LHT } from './profile.js';
 
 // Draw order (lift) and look per land cover class.
 export const COVER = {
@@ -148,6 +150,7 @@ const FURNITURE = [
   ['street_cabinet', t => t.man_made === 'street_cabinet'],
   ['advertising_column', t => t.advertising === 'column'],
   ['telephone', t => t.amenity === 'telephone'],
+  ['bicycle_parking', t => t.amenity === 'bicycle_parking'],
 ];
 
 const hash = (a, b = 0) => {
@@ -360,7 +363,7 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
       // Facing the road: unit vector from the object toward the nearest way.
       const toWay = near && near.d > 0.01 ? norm(near.c.x - p.x, near.c.y - p.y) : { x: Math.cos(yaw + Math.PI / 2), y: Math.sin(yaw + Math.PI / 2) };
       const f = feat({ kind: 'furniture', cls: kind, nodeId: id, tags: t });
-      const r = furniture(ms, kind, p, h, yaw, toWay, t, f);
+      const r = furniture(ms, kind, p, h, yaw, toWay, t, f, o, counts);
       if (r > 0) out.points.push(p.x, p.y, r);
       if (kind === 'street_lamp') out.lamps.push(p.x + toWay.x * 1.3, p.y + toWay.y * 1.3, h, parseLength(t.height) ?? 6);
       counts.furniture++;
@@ -379,6 +382,26 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
     out.points.push(...P.points);
     out.lines.push(...P.lines);
     out.neon = P.neon;
+  }
+
+  // ---------- parked cars and bicycles ----------
+  if (o.parkedVehicles !== false) {
+    // Keep crossings, bus stops, signals and hydrants clear.
+    const avoid = [];
+    for (const c of net.crossingNodes ?? []) avoid.push({ x: c.x, y: c.y, r: 5 });
+    for (const c of net.crossings ?? []) for (const q of c.pts) avoid.push({ x: q.x, y: q.y, r: 5 });
+    for (const [, n] of osm.nodes) {
+      const t = n.tags;
+      if (!t) continue;
+      const r = t.highway === 'bus_stop' ? 13 : t.highway === 'traffic_signals' ? 8 : t.emergency === 'fire_hydrant' ? 2.5 : t.highway === 'crossing' ? 5 : 0;
+      if (r) { const q = proj.forward(n.lat, n.lon); avoid.push({ x: q.x, y: q.y, r }); }
+    }
+    const R = emitParked(ms, net, {
+      half, ground, liftOf: z => liftOf(G, z), inBuilding, nearWay, avoid, curbHeight: o.curbHeight ?? 0.15,
+      lots: covers.filter(c => c.cls === 'parking' && c.area > 1),
+      leftHand: o.drivingSide === 'left' || (o.drivingSide !== 'right' && LHT.has(o.countryCode)),
+    }, o, feat, counts);
+    out.parked = R.parked;
   }
   out.points = Float32Array.from(out.points);
   out.lamps = Float32Array.from(out.lamps);
@@ -598,7 +621,7 @@ function tree(ms, t, h0) {
 }
 
 // Street furniture; returns the collision radius (0: none).
-function furniture(ms, kind, p, h, yaw, toWay, t, f) {
+function furniture(ms, kind, p, h, yaw, toWay, t, f, o = {}, counts = {}) {
   const box = (group, mat, cx, cy, ux, uy, len, wid, z0, z1) => {
     const vx = -uy, vy = ux;
     const corners = [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([a, b]) => ({ x: cx + ux * a * len / 2 + vx * b * wid / 2, y: cy + uy * a * len / 2 + vy * b * wid / 2 }));
@@ -654,6 +677,21 @@ function furniture(ms, kind, p, h, yaw, toWay, t, f) {
     case 'street_cabinet': box('furniture', 'cabinet', p.x, p.y, ux, uy, 0.9, 0.4, h - 0.05, h + 1.3); return 0.5;
     case 'advertising_column': cyl('furniture', 'ad_column', p.x, p.y, 0.6, h - 0.05, h + 3, 12); return 0.7;
     case 'telephone': box('furniture', 'shelter_frame', p.x, p.y, ux, uy, 0.9, 0.9, h - 0.05, h + 2.3); return 0.55;
+    case 'bicycle_parking': {
+      // Hoops along the way, a bicycle in about 60 % of them (bikes are procedural).
+      const k = Math.max(2, Math.min(10, parseInt(t.capacity, 10) / 2 || 5));
+      const vx = -uy, vy = ux;
+      for (let i = 0; i < k; i++) {
+        const s = (i - (k - 1) / 2) * 0.8, cx = p.x + ux * s, cy = p.y + uy * s;
+        for (const d of [-0.3, 0.3]) box('furniture', 'pole_metal', cx + vx * d, cy + vy * d, ux, uy, 0.05, 0.05, h - 0.05, h + 0.8);
+        box('furniture', 'pole_metal', cx, cy, vx, vy, 0.65, 0.05, h + 0.75, h + 0.8);
+        if (o.parkedVehicles !== false && hash(Math.round(p.x * 10) + i, Math.round(p.y * 10)) < 0.6) {
+          bikeMesh(ms, { x: cx, y: cy }, Math.atan2(vy, vx) + (hash(i, Math.round(p.x)) < 0.5 ? 0 : Math.PI), h, Math.floor(hash(i * 7, Math.round(p.y)) * BIKE_COLOURS), f);
+          counts.parkedBikes = (counts.parkedBikes ?? 0) + 1;
+        }
+      }
+      return 0.5 + k * 0.4;
+    }
     default: return 0;
   }
 }

@@ -200,7 +200,12 @@ export class TrafficSim {
       while (s > 6) {
         const type = this.pickType(L);
         const rearOk = this.occ[L.id].every(u => Math.abs(u.s - s) > u.L + 9);
-        if (rearOk) { const v = this.makeVehicle(type, L.id, s); v.v = Math.min(L.vmax * v.f, 8 + this.rng() * 6); }
+        if (rearOk) {
+          const v = this.makeVehicle(type, L.id, s);
+          v.v = Math.min(L.vmax * v.f, 8 + this.rng() * 6);
+          // Seeded just before a signal: slow enough to stop at the line if it shows red.
+          if (L.sig && L.stopS >= s) v.v = Math.min(v.v, Math.sqrt(2 * 2.5 * Math.max(0, L.stopS - s - 1)));
+        }
         s -= Math.max(14, -Math.log(1 - this.rng()) / k);
       }
     }

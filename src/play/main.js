@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { Viewer } from '../viewer.js';
 import { Engine } from '../engine.js';
 import { DEFAULTS } from '../generator.js';
-import { TrafficSim } from '../traffic/sim.js';
+import { TrafficSim, VEHICLE_TYPES } from '../traffic/sim.js';
 import { TrafficView } from '../traffic/view.js';
 import { WorldGrid } from './world.js';
 import { Player, obbPush } from './player.js';
@@ -89,7 +89,15 @@ function start(result, opts, traffic) {
   const N = T?.ped.nodes ?? [];
   for (let i = 0; i < N.length; i += 3) { const d = Math.hypot(N[i], N[i + 1]); if (d < best) { best = d; sx = N[i]; sy = N[i + 1]; } }
   game.player = new Player(game.world, sx, sy, Math.PI / 2);
-  game.parked = [];
+  // Parked cars from the generator become vehicles you can take over; their static meshes
+  // are hidden. Cars at the curb stay out of the simulation's obstacle list (they stand in
+  // parking bands, off the lanes) until the player has moved one.
+  game.parked = (result.objects?.parked ?? []).map((q, i) => ({
+    id: -1000 - i, type: q.type, ty: VEHICLE_TYPES[q.type], L: q.L, W: q.W, H: q.H, color: q.color,
+    x: q.x, y: q.y, h: q.h, yaw: q.yaw, px: q.x, py: q.y, ph: q.h, pyaw: q.yaw, pitch: 0, ppitch: 0,
+    v: 0, a: 0, out: 0, brake: 0, lightsOff: true, curb: true,
+  }));
+  viewer.setGroupVisible('car', false);
   game.camH = 40;
   buildMinimap();
   $('start').hidden = true;
@@ -253,6 +261,7 @@ function toggleVehicle() {
     const car = p.exit(game.leftHand);
     if (!car) { flash('No room to get out here.'); return; }
     car.lightsOff = true;
+    car.curb = false;
     game.parked.push(car);
   }
 }
@@ -272,11 +281,12 @@ viewer.onTick = () => {
   const steps = Math.ceil(dt / 0.02);
   for (let i = 0; i < steps; i++) p.update(dt / steps, keys, others);
   if (sim) {
-    sim.external = [p.obstacle(), ...game.parked.map(asBox)];
+    sim.external = [p.obstacle(), ...game.parked.filter(v => !v.curb).map(asBox)];
     if (!game.paused) sim.step(dt);
     dodge(dt);
   }
-  const extra = { vehicles: [...game.parked, ...(p.mode === 'car' ? [p.car] : [])], peds: p.mode === 'foot' ? [p.ped] : [] };
+  const near = v => Math.abs(v.x - p.x) < 220 && Math.abs(v.y - p.y) < 220;
+  const extra = { vehicles: [...game.parked.filter(near), ...(p.mode === 'car' ? [p.car] : [])], peds: p.mode === 'foot' ? [p.ped] : [] };
   tview.update(sim, sim && !game.paused ? sim.alpha : 1, extra);
   ring.visible = p.mode === 'foot' && !game.semantic;
   ring.position.set(p.x, p.h + 0.04, -p.y);
@@ -471,7 +481,7 @@ function drawMinimap() {
   const s = W / view;
   const dot = (x, y, col, r) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(W / 2 + ((x + half) * k - cx) * s, W / 2 + ((half - y) * k - cy) * s, r, 0, 7); ctx.fill(); };
   for (const v of game.sim?.vehicles ?? []) if (Math.abs(v.x - p.x) < 140 && Math.abs(v.y - p.y) < 140) dot(v.x, v.y, '#5aa0ff', 2.2);
-  for (const v of game.parked) dot(v.x, v.y, '#ffd166', 2.6);
+  for (const v of game.parked) if (!v.curb || (Math.abs(v.x - p.x) < 140 && Math.abs(v.y - p.y) < 140)) dot(v.x, v.y, v.curb ? '#8d939a' : '#ffd166', v.curb ? 1.6 : 2.6);
   // Player arrow (north up).
   ctx.save();
   ctx.translate(W / 2, W / 2);

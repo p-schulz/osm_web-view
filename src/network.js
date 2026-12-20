@@ -552,7 +552,8 @@ function resolveInferredSidewalks(edges, pathPieces, buildings, opts, stats) {
     const sides = [];
     if (e.prof.left.src === 'inferred') sides.push(['left', 1, e.prof.hwL]);
     if (e.prof.right.src === 'inferred') sides.push(['right', -1, e.prof.hwR]);
-    if (!sides.length) continue;
+    const infPark = !!(e.prof.parkL?.inferred || e.prof.parkR?.inferred);
+    if (!sides.length && !infPark) continue;
     const cum = cumulative(e.pts);
     const L = cum[cum.length - 1];
     const prof = { ...e.prof };
@@ -568,6 +569,12 @@ function resolveInferredSidewalks(edges, pathPieces, buildings, opts, stats) {
     }
     if (!builtUp) {
       for (const [name] of sides) { prof[name] = { has: false, width: 0, src: 'not-built-up' }; sup.rural++; }
+      // Inferred street parking goes too: the cross-section shrinks back to the lanes.
+      for (const [k, hw] of [['parkL', 'hwL'], ['parkR', 'hwR']]) {
+        if (!prof[k]?.inferred) continue;
+        prof[hw] -= prof[k].width; prof.width -= prof[k].width; prof[k] = null;
+      }
+      if (infPark) stats.parkingDropped = (stats.parkingDropped ?? 0) + 1;
       continue;
     }
 

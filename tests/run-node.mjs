@@ -343,9 +343,36 @@ function landscapeChecks(c, out, net) {
   if (!net.terrain) {
     const o2 = { ...DEFAULTS, lat: c.lat, lon: c.lon, half: c.half };
     const again = generate(buildNetwork(c.osm(), o2, null), o2);
-    check(JSON.stringify(again.stats.propKinds) === JSON.stringify(s.propKinds) && again.stats.decals === s.decals, 'props deterministic');
+    check(JSON.stringify(again.stats.propKinds) === JSON.stringify(s.propKinds) && again.stats.decals === s.decals && JSON.stringify(again.objects.parked) === JSON.stringify(out.objects.parked), 'props and parked cars deterministic');
     const off = generate(buildNetwork(c.osm(), { ...o2, props: false }, null), { ...o2, props: false });
     check(!off.features.some(f => f.kind === 'prop' || f.kind === 'decal') && !off.meshes.some(m => m.material.startsWith('decal_')), 'props off');
+  }
+
+  // Parked cars: in parking bands (off the travel lanes and cycle lanes), in lot stalls,
+  // never in a building; the list for free roam matches the meshes; bicycles exist.
+  const parked = out.objects.parked ?? [];
+  const carF = out.features.filter(f => f.kind === 'parked_vehicle');
+  let inLane = 0, inB = 0;
+  for (const q of parked) {
+    if (net.footprints.some(fp => !fp.part && pointInRing(q, fp.outer))) inB++;
+    for (const e of net.road.edges) for (let k = 0; k < e.pts.length - 1; k++) {
+      const a = e.pts[k], b = e.pts[k + 1], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+      const t = l2 ? ((q.x - a.x) * dx + (q.y - a.y) * dy) / l2 : 0;
+      if (t < 0 || t > 1) continue;
+      const left = dx * (q.y - a.y) - dy * (q.x - a.x) > 0, cyc = left ? e.prof.cycL : e.prof.cycR;
+      const d = Math.hypot(a.x + dx * t - q.x, a.y + dy * t - q.y);
+      if (d < e.prof.travel / 2 + (cyc?.kind === 'lane' ? cyc.width : 0) + 0.6) { inLane++; break; }
+    }
+  }
+  const diag = carF.filter(f => f.orientation === 'diagonal').length, inferredCars = carF.filter(f => f.inferred).length, lotCars = carF.filter(f => f.lot).length;
+  console.log(`  parked: ${parked.length} cars (${diag} diagonal, ${inferredCars} on inferred street parking, ${lotCars} in the lot, ${s.lotStalls} stalls), ${s.parkedBikes} bicycles; ${inLane} in lanes, ${inB} in buildings`);
+  check(parked.length === carF.length && diag >= 5 && inferredCars >= 20 && lotCars >= 20 && s.lotStalls >= 60, 'parked car counts');
+  check(inLane === 0 && inB === 0, `parked cars off the lanes and out of buildings (${inLane} / ${inB})`);
+  check(s.parkedBikes >= 1 && out.meshes.some(m => m.group === 'bicycle'), 'parked bicycles');
+  if (!net.terrain) {
+    const o3 = { ...DEFAULTS, lat: c.lat, lon: c.lon, half: c.half, parkedVehicles: false, inferParking: false };
+    const off = generate(buildNetwork(c.osm(), o3, null), o3);
+    check(!off.meshes.some(m => m.group === 'car' || m.group === 'bicycle') && !(off.objects.parked?.length) && !off.features.some(f => f.kind === 'parked_vehicle'), 'parked vehicles off');
   }
 
   // Free-roam collision grid: pond and tree trunks block, roads and the playground do not.

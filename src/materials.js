@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { GRIT, drawNeon, NEON_COLOURS, vendingGlow } from './surfaces.js';
+import { CAR_COLOURS } from './traffic/sim.js';
 
 // Semantic colours follow Cityscapes / Mapillary Vistas where a class exists there.
 export const SEMANTIC = {
@@ -37,6 +38,8 @@ export const SEMANTIC = {
   water: [0, 120, 255],
   street_light: [210, 170, 100],
   furniture: [255, 128, 0],
+  car: [0, 0, 142],               // Cityscapes car (parked cars)
+  bicycle: [119, 11, 32],         // Cityscapes bicycle
   prop: [170, 110, 50],           // procedural props: stands, dumpsters, containers, pallets, barrels
 };
 
@@ -71,6 +74,8 @@ export const GROUP_LABELS = {
   street_light: 'Street lights',
   traffic_sign: 'Signs',
   furniture: 'Street furniture',
+  car: 'Parked cars',
+  bicycle: 'Bicycles',
   prop: 'Props (procedural)',
   ground: 'Ground',
 };
@@ -190,6 +195,17 @@ const LOOK = {
   decal_dirt:      { color: '#6e5a40', grit: 'decal', decal: 'dirt', unit: true, size: 128, rough: 1, blend: true },
   decal_flowers:   { color: '#4f6e34', grit: 'decal', decal: 'flowers', unit: true, size: 128, rough: 0.9, blend: true },
   decal_leaves:    { color: '#8a5a2a', grit: 'decal', decal: 'leaves', unit: true, size: 128, rough: 0.9, blend: true },
+  // Parked vehicles (same colours as the simulated traffic).
+  car_glass:     { color: '#1c2630', rough: 0.12, metal: 0.4 },
+  car_tail:      { color: '#5a0f0c', rough: 0.4 },
+  car_head:      { color: '#d9d4c4', rough: 0.3 },
+  tyre:          { color: '#161718', rough: 0.85 },
+  bike_0:        { color: '#1d1f22', rough: 0.4, metal: 0.5 },
+  bike_1:        { color: '#9c1f1a', rough: 0.4, metal: 0.5 },
+  bike_2:        { color: '#244f8c', rough: 0.4, metal: 0.5 },
+  bike_3:        { color: '#b9bec4', rough: 0.35, metal: 0.7 },
+  bike_4:        { color: '#2f6b3a', rough: 0.4, metal: 0.5 },
+  bike_5:        { color: '#e6e3da', rough: 0.4, metal: 0.3 },
   bench_wood:    { color: '#7a5a3c', rough: 0.85 },
   bin:           { color: '#3d5a40', rough: 0.7 },
   bollard:       { color: '#4a4d52', rough: 0.6, metal: 0.4 },
@@ -202,6 +218,9 @@ const LOOK = {
   marking_white: { color: '#ecebe6', rough: 0.6 },
   marking_yellow:{ color: '#e0b21a', rough: 0.6 },
 };
+// Parked car paints: the simulated traffic's colours.
+for (const [i, c] of CAR_COLOURS.entries()) LOOK['car_paint_' + i] = { color: '#' + c.toString(16).padStart(6, '0'), rough: 0.35, metal: 0.45 };
+
 
 function rng(seed) {
   let s = seed >>> 0;

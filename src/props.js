@@ -21,6 +21,9 @@ import { polygonArea } from './geom.js';
 import { pointInRing } from './network.js';
 import { neonKey } from './neon.js';
 import { NEON_COLOURS } from './surfaces.js';
+import { bikeMesh, BIKE_COLOURS } from './parked.js';
+
+let BIKES = true;   // bicycles in bike racks (option parkedVehicles)
 
 const hash = (a, b = 0, c = 0) => {
   let h = (Math.imul(a | 0, 0x9e3779b1) ^ Math.imul(b | 0, 0x85ebca6b) ^ Math.imul(c | 0, 0xc2b2ae35)) >>> 0;
@@ -183,11 +186,14 @@ const ITEMS = {
   },
   bike_rack: r => {
     const k = 3 + Math.floor(r() * 3);
-    return { kind: 'bike_rack', len: k * 0.8, wid: 0.8, group: 'furniture', build(ms, c, u, n, h, f) {
+    // Bicycles through about half of the hoops, alternating direction.
+    const bikes = Array.from({ length: k }, () => (BIKES && r() < 0.55 ? [Math.floor(r() * BIKE_COLOURS), r() < 0.5] : null));
+    return { kind: 'bike_rack', len: k * 0.8, wid: bikes.some(Boolean) ? 1.9 : 0.8, group: 'furniture', bikes: bikes.filter(Boolean).length, build(ms, c, u, n, h, f, more) {
       for (let i = 0; i < k; i++) {
         const p = at(c, u, (i - (k - 1) / 2) * 0.8);
         for (const s of [-0.3, 0.3]) box(ms, 'furniture', 'pole_metal', at(p, n, s), u, 0.05, 0.05, h - 0.05, h + 0.8, f);
         box(ms, 'furniture', 'pole_metal', p, n, 0.65, 0.05, h + 0.75, h + 0.8, f);
+        if (bikes[i]) bikeMesh(ms, at(p, u, 0.1), Math.atan2(n.y, n.x) + (bikes[i][1] ? Math.PI : 0), h, bikes[i][0], more({ kind: 'bicycle', procedural: true }));
       }
     } };
   },
@@ -291,6 +297,7 @@ const GRASS_DECAL = /^(dirt|flowers|leaves)$/;
 export function emitProps(ms, C, o, feat, counts) {
   const out = { points: [], lines: [], neon: [] };
   const dens = Math.max(0, +(o.propDensity ?? 1));
+  BIKES = o.parkedVehicles !== false;
   counts.props = 0; counts.decals = 0; counts.propKinds = {};
   if (!dens) return out;
   const half = C.half;
@@ -359,7 +366,8 @@ export function emitProps(ms, C, o, feat, counts) {
     const lo = Math.min(...hs), hi = Math.max(...hs);
     if (hi - lo > 0.25 + 0.06 * Math.max(item.len, item.wid)) return false;
     const f = feat({ kind: 'prop', cls: item.kind, procedural: true, ...(item.word ? { word: item.word } : {}) });
-    item.build(ms, c, u, n, lo, f);
+    item.build(ms, c, u, n, lo, f, extra => feat(extra));
+    if (item.bikes) counts.parkedBikes = (counts.parkedBikes ?? 0) + item.bikes;
     for (const q of cs) addOcc(q.x, q.y, q.r);
     if (item.len > 2 * item.wid) {
       const a = at(c, u, -item.len / 2 + item.wid / 2), b = at(c, u, item.len / 2 - item.wid / 2);

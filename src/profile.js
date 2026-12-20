@@ -269,8 +269,16 @@ export function roadProfile(way, cls, opts) {
   let width = parseLength(t.width) ?? parseLength(t['width:carriageway']) ?? parseLength(t.est_width);
   if (width != null && (width < 2 || width > 50)) width = null;
   // Parking bands on the carriageway (or in lay-bys) widen the cross-section per side.
-  const parkL = opts.parking ? parkingSide(t, 'left') : null;
-  const parkR = opts.parking ? parkingSide(t, 'right') : null;
+  let parkL = opts.parking ? parkingSide(t, 'left') : null;
+  let parkR = opts.parking ? parkingSide(t, 'right') : null;
+  // Inferred street parking: residential streets with no parking:* tags at all get a parallel
+  // band on each side (dropped again outside built-up areas, see network.js). A tagged width
+  // must leave room for the travel lanes.
+  if (opts.inferParking && opts.parking && cls === 'residential' && !Object.keys(t).some(k => k.startsWith('parking')) && t.area !== 'yes') {
+    const w = parseLength(t.width) ?? parseLength(t['width:carriageway']);
+    const ln = parseIntTag(t.lanes) ?? (oneway ? c.lanes1 : c.lanes2);
+    if (w == null || w >= ln * 2.6 + 4) parkL = parkR = { width: PARK_W.parallel, orientation: 'parallel', marked: false, onStreet: true, inferred: true };
+  }
   const pL = parkL?.width ?? 0, pR = parkR?.width ?? 0;
   const cyc = cyclewaySides(t, oneway, reverse);
   const lane = q => (q?.kind === 'lane' ? q.width : 0);

@@ -33,6 +33,7 @@ export const DEFAULTS = {
   rampGrade: 0.06,
   markings: true,
   parking: true,
+  inferParking: true,       // parallel street parking on residential streets in built-up areas
   controls: true,           // stop / give-way lines and turn arrows
   crossings: true,
   crossingWidth: 3.0,
@@ -51,6 +52,7 @@ export const DEFAULTS = {
   shopSigns: true,          // neon signs for shops, bars, restaurants, hotels
   urbanGround: true,        // paved ground in built-up areas instead of grass
   props: true,              // procedural props and ground decals in open spaces (not from OSM)
+  parkedVehicles: true,     // parked cars in parking bands and lots, parked bicycles (procedural)
   propDensity: 1,           // 0.5 sparse, 1 normal, 2 dense
   districts: true,          // district limits and names from boundaries and place tags
   maxTrees: 12000,
@@ -131,7 +133,7 @@ export function generate(net, opts) {
   const foot = net.terrain ? WALL_FOOT : 0;   // walls reach below the conformed ground
   const counts = { stopLines: 0, giveWayLines: 0, turnArrows: 0, medianCorners: 0, railLength: 0, railFlush: 0, sleepers: 0, bridgeSpans: 0, piers: 0,
     buildings: 0, buildingsEstimated: 0, buildingOutlinesReplaced: 0, landcover: 0, landuse: 0, trees: 0, shrubs: 0, barriers: 0, furniture: 0, signs: 0,
-    stencils: 0, manholes: 0, potholes: 0, expansionJoints: 0, islandChevrons: 0, neonSigns: 0, rooftopUnits: 0, doors: 0, urbanAreas: 0, urbanArea: 0, districts: 0 };
+    stencils: 0, manholes: 0, potholes: 0, expansionJoints: 0, islandChevrons: 0, neonSigns: 0, rooftopUnits: 0, doors: 0, urbanAreas: 0, urbanArea: 0, districts: 0, parkedCars: 0, parkedBikes: 0, lotStalls: 0 };
   // Pier footing: the lower of terrain and the graded way nearby (cuttings), flat: 0.
   let groundLookup = null, obstacleGrid = null;
   const groundAt = (x, y, sink = 0.3) => {
@@ -325,7 +327,7 @@ export function generate(net, opts) {
     endA.cap = { L: Ol[0], R: Or[0], nL: nS, h: P[0].h, t: { x: fr[0].tx, y: fr[0].ty } };
     endB.cap = { L: Or[last], R: Ol[last], nL: { x: -nE.x, y: -nE.y }, h: P[last].h, t: { x: -fr[last].tx, y: -fr[last].ty } };
     // Trimmed centreline and sidewalk availability for the traffic graph.
-    e.tp = { P, fr, cumP, tA, tB, w0: Math.max(0, G.w0), w1: Math.min(cumP[last], G.w1),
+    e.tp = { P, fr, cumP, tA, tB, w0: Math.max(0, G.w0), w1: Math.min(cumP[last], G.w1), bL, bR,
       sw: { L: P.map((_, i) => bL[i] >= p.hwL - 1e-6 && G.swOkL[i]), R: P.map((_, i) => bR[i] >= p.hwR - 1e-6 && G.swOkR[i]) } };
 
     // Raised zone outside the curb: cycle track, then sidewalk (left: +1, right: -1),
@@ -770,7 +772,7 @@ export function generate(net, opts) {
   }
   const districts = o.districts !== false ? buildDistricts(net, parsedD, top) : null;
   counts.districts = districts?.regions.length ?? 0;
-  const objects = o.landcover || o.trees || o.furniture || o.landuse || o.props
+  const objects = o.landcover || o.trees || o.furniture || o.landuse || o.props || o.parkedVehicles
     ? emitLandscape(ms, net, o, feat, G, top, counts) : { points: new Float32Array(0), lines: [], lamps: new Float32Array(0) };
   objects.neon = Float32Array.from([...neon, ...(objects.neon ?? [])]);
   if (o.signs) {

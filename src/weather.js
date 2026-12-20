@@ -18,7 +18,7 @@ function spec(key) {
   if (/^decal_(dirt|flowers|leaves)$/.test(key)) return { k: 0.4, puddle: false, bias: 0 };
   if (/^decal_/.test(key)) return { k: 1, puddle: true, bias: 0 };
   if (/^(facade_|roller_door)/.test(key)) return { k: 0.5, puddle: false, bias: 0 };
-  if (/^(dumpster_|wheelie_|container_|barrel_|vending_body|stand_|awning_|pallet|crate|cone|trash_bag)/.test(key)) return { k: 0.5, puddle: false, bias: 0 };
+  if (/^(dumpster_|wheelie_|container_|barrel_|vending_body|stand_|awning_|pallet|crate|cone|trash_bag|car_paint|car_glass|bike_|tyre)/.test(key)) return { k: 0.5, puddle: false, bias: 0 };
   if (/^(roof_tiles|roof_hvac|ballast|sleeper|rail_steel|wall|fence|guard_rail|pole_metal|bench_wood|bin|bollard|hydrant|post_box|cabinet|ad_column|shelter_frame|sign_back|trunk)$/.test(key)) return { k: 0.6, puddle: false, bias: 0 };
   if (/^(ground|grass|forest_floor|farmland|sand|pitch|playground|hedge|foliage|foliage_conifer)$/.test(key)) return { k: 0.4, puddle: false, bias: 0 };
   return null;
