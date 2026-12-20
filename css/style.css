@@ -98,3 +98,4 @@ input[type=range] { padding: 0; min-height: 0; accent-color: var(--accent); back
 .range-label output { position: absolute; right: 0; top: 0; font-variant-numeric: tabular-nums; color: var(--muted, #9aa3ad); }
 .range-label { position: relative; }
 #presets button { padding: 4px 0; font-size: 12px; }
+label.sub { margin-left: 24px; font-size: 13px; color: var(--muted); }

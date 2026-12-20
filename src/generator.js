@@ -50,6 +50,8 @@ export const DEFAULTS = {
   decals: true,             // curb shadows, manholes, potholes, joints, road text, rooftops, doors
   shopSigns: true,          // neon signs for shops, bars, restaurants, hotels
   urbanGround: true,        // paved ground in built-up areas instead of grass
+  props: true,              // procedural props and ground decals in open spaces (not from OSM)
+  propDensity: 1,           // 0.5 sparse, 1 normal, 2 dense
   districts: true,          // district limits and names from boundaries and place tags
   maxTrees: 12000,
   markingStyle: 'auto',     // auto | eu | us
@@ -705,6 +707,7 @@ export function generate(net, opts) {
   const neon = o.buildings && o.shopSigns !== false ? emitNeon(ms, net, o, feat, (x, y) => groundAt(x, y, 0), counts) : [];
 
   const areaTris = [];
+  net.plazaTris = [];
   for (const a of net.areas) {
     const ref = a.osm.type === 'relation' ? { relationIds: [a.osm.id] } : { wayIds: [a.osm.id] };
     const fA = feat({ kind: 'area', cls: a.cls, island: !!a.island, ...ref, tags: a.osm.tags });
@@ -719,6 +722,7 @@ export function generate(net, opts) {
     for (let t = 0; t < idx.length; t += 3) {
       buf.tUp(vi[idx[t]], vi[idx[t + 1]], vi[idx[t + 2]], fA);
       areaTris.push([all[idx[t]], all[idx[t + 1]], all[idx[t + 2]]]);
+      if (!a.island) net.plazaTris.push([all[idx[t]], all[idx[t + 1]], all[idx[t + 2]]]);
     }
     if (a.island && o.markings && o.decals !== false) {
       // Chevron hatching ahead of both noses of the island (along its longest extent).
@@ -755,8 +759,10 @@ export function generate(net, opts) {
   const top = topSurface(net, G.sample, hc);
   // Districts and built-up (paved) ground.
   const parsedD = o.districts !== false || o.urbanGround !== false ? parseDistricts(net) : { regions: [], places: [] };
+  net.urbanParsed = [];
   if (o.urbanGround !== false && o.ground !== false) {
     for (const a of urbanAreas(net, parsedD.regions).areas) {
+      net.urbanParsed.push(a);
       const f = feat({ kind: 'landuse', cls: 'urban', derived: 'building and road density', area: Math.round(a.area) });
       drape(ms.get('landuse_paved', 'lu_urban'), a, G, liftOf(G, 0.2), f);
       counts.urbanAreas++; counts.urbanArea += Math.round(a.area);
@@ -764,9 +770,9 @@ export function generate(net, opts) {
   }
   const districts = o.districts !== false ? buildDistricts(net, parsedD, top) : null;
   counts.districts = districts?.regions.length ?? 0;
-  const objects = o.landcover || o.trees || o.furniture || o.landuse
+  const objects = o.landcover || o.trees || o.furniture || o.landuse || o.props
     ? emitLandscape(ms, net, o, feat, G, top, counts) : { points: new Float32Array(0), lines: [], lamps: new Float32Array(0) };
-  objects.neon = Float32Array.from(neon);
+  objects.neon = Float32Array.from([...neon, ...(objects.neon ?? [])]);
   if (o.signs) {
     const posts = emitSigns(ms, net, o, feat, top, counts, style);
     if (posts.length) objects.points = Float32Array.from([...objects.points, ...posts]);

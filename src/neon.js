@@ -25,6 +25,8 @@ export function signWord(t) {
   return null;
 }
 const colourOf = word => [...word].reduce((a, c) => a * 31 + c.charCodeAt(0), 7) % 7;
+// Material key of a neon sign: the word with non-alphanumerics as ~hex, then the colour index.
+export const neonKey = (word, colour) => `neon_${word.replace(/[^A-Za-z0-9]/g, c => '~' + c.charCodeAt(0).toString(16).padStart(2, '0'))}_${colour}`;
 
 export function emitNeon(ms, net, o, feat, groundAt, counts) {
   const fps = net.footprints ?? [];
@@ -91,7 +93,7 @@ export function emitNeon(ms, net, o, feat, groundAt, counts) {
     const g0 = groundAt(m.x, m.y), z0 = g0 + 3.1;
     const off = 0.12;
     const colour = colourOf(poi.word);
-    const keyMat = `neon_${poi.word.replace(/[^A-Za-z0-9]/g, c => '~' + c.charCodeAt(0).toString(16).padStart(2, '0'))}_${colour}`;
+    const keyMat = neonKey(poi.word, colour);
     const f = feat({ kind: 'shop_sign', word: poi.word, ...poi.osm, tags: poi.tags });
     const P = (u, z, d) => ({ x: m.x + t.x * u + nOut.x * d, y: m.y + t.y * u + nOut.y * d, h: z });
     // Front: the ring is counter-clockwise, so seen from the street t points right; u runs along t.

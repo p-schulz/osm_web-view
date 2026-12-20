@@ -503,7 +503,7 @@ function vendingFront(g, w, h, look, r) {
 }
 // Emissive map for the vending panel (the can window glows at night).
 export function vendingGlow(g, w, h) {
-  g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#000'; g.fillRect(0, 0, w, h);   // mask, multiplied onto the front picture
   g.fillStyle = '#ffffff'; g.fillRect(w * 0.08, h * 0.06, w * 0.6, h * 0.62);
   g.fillStyle = '#7fd0ff'; g.fillRect(w * 0.74, h * 0.2, w * 0.18, h * 0.2);
 }
@@ -525,11 +525,11 @@ function decal(g, w, h, look, r) {
   const kind = look.decal;
   const blotch = (n, col, rad) => { for (let i = 0; i < n; i++) { const a = r() * 6.28, d = r() * w * 0.28; blot(g, w / 2 + Math.cos(a) * d, h / 2 + Math.sin(a) * d, rad * (0.5 + r()), col); } };
   if (kind === 'oil') {
-    blotch(9, 'rgba(12,12,14,0.55)', w * 0.18);
+    blotch(9, 'rgba(12,12,14,0.32)', w * 0.18);
     blot(g, w * 0.48, h * 0.5, w * 0.16, 'rgba(70,40,110,0.25)');
     blot(g, w * 0.55, h * 0.45, w * 0.1, 'rgba(30,110,90,0.2)');
   } else if (kind === 'tyre') {
-    g.strokeStyle = 'rgba(15,15,15,0.55)'; g.lineCap = 'round';
+    g.strokeStyle = 'rgba(15,15,15,0.3)'; g.lineCap = 'round';
     for (const off of [-0.17, 0.17]) {
       g.lineWidth = w * 0.06; g.beginPath();
       g.moveTo(w * (0.5 + off), h * 0.04); g.bezierCurveTo(w * (0.5 + off + 0.2), h * 0.35, w * (0.5 + off - 0.2), h * 0.65, w * (0.5 + off + 0.1), h * 0.96); g.stroke();
@@ -561,10 +561,10 @@ function decal(g, w, h, look, r) {
     for (let k = 0; k < 7; k++) g.fillRect(w * 0.14 + k * w * 0.105, h * 0.3, w * 0.05, h * 0.4);
     g.strokeStyle = '#4a4a48'; g.lineWidth = 4; g.strokeRect(w * 0.1, h * 0.25, w * 0.8, h * 0.5);
   } else if (kind === 'dirt') {
-    blotch(10, `rgba(${100 + r() * 20},${82 + r() * 15},${58},0.8)`, w * 0.2);
+    blotch(10, `rgba(${96 + r() * 16},${84 + r() * 12},${62},0.45)`, w * 0.2);
     for (let i = 0; i < 40; i++) { g.fillStyle = 'rgba(70,58,42,0.6)'; g.fillRect(w * (0.2 + r() * 0.6), h * (0.2 + r() * 0.6), 2, 2); }
   } else if (kind === 'flowers') {
-    blotch(8, 'rgba(70,105,45,0.85)', w * 0.2);
+    blotch(8, 'rgba(70,105,45,0.55)', w * 0.2);
     const hues = [[220, 40, 60], [240, 200, 40], [250, 250, 245], [170, 70, 200], [240, 120, 40]];
     for (let i = 0; i < 90; i++) {
       const a = r() * 6.28, d = Math.sqrt(r()) * w * 0.33, [cr, cg, cb] = hues[Math.floor(r() * hues.length)];

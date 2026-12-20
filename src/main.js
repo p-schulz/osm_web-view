@@ -37,7 +37,7 @@ const state = {
 };
 
 const OPT_IDS = ['inferSidewalks', 'builtUpOnly', 'sidewalkWidth', 'curbHeight', 'markings', 'parking', 'controls', 'crossings',
-  'includePaths', 'includeAreas', 'railways', 'railDetail', 'buildings', 'landuse', 'landcover', 'trees', 'furniture', 'signs', 'decals', 'shopSigns', 'urbanGround', 'districts', 'elevateBridges', 'bridgeStructures', 'includeTunnels',
+  'includePaths', 'includeAreas', 'railways', 'railDetail', 'buildings', 'landuse', 'landcover', 'trees', 'furniture', 'signs', 'decals', 'shopSigns', 'urbanGround', 'props', 'propDensity', 'districts', 'elevateBridges', 'bridgeStructures', 'includeTunnels',
   'terrain', 'ground', 'markingStyle', 'drivingSide'];
 
 function readOpts() {
@@ -276,7 +276,8 @@ function showStats(r, ms, terrain) {
     ['Land use / land cover areas', `${s.landuse} / ${s.landcover}`], ['Traffic signs', s.signs],
     ['Road stencils / manholes / potholes', `${s.stencils} / ${s.manholes} / ${s.potholes}`], ['Expansion joints / island chevrons', `${s.expansionJoints} / ${s.islandChevrons}`],
     ['Rooftop units / roller doors / neon signs', `${s.rooftopUnits} / ${s.doors} / ${s.neonSigns}`],
-    ['Paved built-up ground', `${s.urbanAreas} areas, ${(s.urbanArea / 1e6).toFixed(2)} km²`], ['Districts', `${s.districts}${state.result?.districts ? ' (' + state.result.districts.mode + ')' : ''}`], ['Trees / shrubs', `${s.trees} / ${s.shrubs}`], ['Barriers / furniture', `${s.barriers} / ${s.furniture}`],
+    ['Paved built-up ground', `${s.urbanAreas} areas, ${(s.urbanArea / 1e6).toFixed(2)} km²`],
+    ['Props / ground decals (procedural)', `${s.props ?? 0} / ${s.decals ?? 0}`], ['Districts', `${s.districts}${state.result?.districts ? ' (' + state.result.districts.mode + ')' : ''}`], ['Trees / shrubs', `${s.trees} / ${s.shrubs}`], ['Barriers / furniture', `${s.barriers} / ${s.furniture}`],
     ...(terrain ? [['Origin elevation', `${terrain.originElevation.toFixed(1)} m`], ['Terrain range', terrain.range().map(v => (v + terrain.originElevation).toFixed(0)).join(' … ') + ' m']] : []),
     ['Tunnels skipped', s.skippedTunnels], ['Triangles', s.triangles.toLocaleString()],
     ...Object.entries(s.trianglesByGroup).map(([g, n]) => [`· ${GROUP_LABELS[g] ?? g}`, n.toLocaleString()]),
@@ -313,7 +314,7 @@ viewer.onPick = hit => {
     building: `Building · ${f.cls}${f.part ? ' (part)' : ''}`,
     landcover: `Land cover · ${f.cls}`, landuse: `Land use · ${f.cls}`,
     traffic_sign: `Traffic sign · ${f.cls?.replace('_', ' ')}${f.value ? ' ' + f.value : ''}${f.derived ? ' (from ' + f.derived + ')' : ''}`, tree: 'Tree', tree_row: 'Tree row', trees: `Trees · scattered in ${f.cls}`,
-    shop_sign: `Shop sign · ${f.word}`, marking: `Marking · ${f.cls?.replace('_', ' ') ?? 'road'}`,
+    shop_sign: `Shop sign · ${f.word}`, prop: `Prop · ${f.cls?.replace(/_/g, ' ')}${f.word ? ' (' + f.word + ')' : ''} · procedural`, decal: `Ground detail · ${f.cls} · procedural`, marking: `Marking · ${f.cls?.replace('_', ' ') ?? 'road'}`,
     shrubs: `Shrubs · ${f.cls}`, barrier: `Barrier · ${f.cls?.replace('_', ' ')}`, furniture: `Street furniture · ${f.cls?.replace('_', ' ')}`,
   }[f.kind] ?? f.kind;
   const rows = [];

@@ -1,7 +1,7 @@
 // Materials: procedural canvas textures (realistic mode) and a semantic palette.
 
 import * as THREE from 'three';
-import { GRIT, drawNeon, NEON_COLOURS } from './surfaces.js';
+import { GRIT, drawNeon, NEON_COLOURS, vendingGlow } from './surfaces.js';
 
 // Semantic colours follow Cityscapes / Mapillary Vistas where a class exists there.
 export const SEMANTIC = {
@@ -37,6 +37,7 @@ export const SEMANTIC = {
   water: [0, 120, 255],
   street_light: [210, 170, 100],
   furniture: [255, 128, 0],
+  prop: [170, 110, 50],           // procedural props: stands, dumpsters, containers, pallets, barrels
 };
 
 export const GROUP_LABELS = {
@@ -70,6 +71,7 @@ export const GROUP_LABELS = {
   street_light: 'Street lights',
   traffic_sign: 'Signs',
   furniture: 'Street furniture',
+  prop: 'Props (procedural)',
   ground: 'Ground',
 };
 
@@ -148,6 +150,46 @@ const LOOK = {
   pole_metal:    { color: '#5b6066', rough: 0.5, metal: 0.6 },
   lamp:          { color: '#f4ecd0', rough: 0.3 },
   sign:          { color: '#e8e8e8', rough: 0.5 },
+  // Procedural props in open spaces (src/props.js). Walls use metres (u along, v up).
+  dumpster_green:  { color: '#2f5a3a', grit: 'paintedMetal', tileU: 2, tileV: 1.2, w: 256, h: 160, rough: 0.6, metal: 0.3 },
+  dumpster_blue:   { color: '#2d4a7a', grit: 'paintedMetal', tileU: 2, tileV: 1.2, w: 256, h: 160, rough: 0.6, metal: 0.3 },
+  dumpster_grey:   { color: '#5c6166', grit: 'paintedMetal', tileU: 2, tileV: 1.2, w: 256, h: 160, rough: 0.6, metal: 0.3 },
+  wheelie_grey:    { color: '#3c4044', grit: 'paintedMetal', tileU: 0.7, tileV: 1.05, w: 128, h: 192, rough: 0.7 },
+  wheelie_green:   { color: '#2f6b3a', grit: 'paintedMetal', tileU: 0.7, tileV: 1.05, w: 128, h: 192, rough: 0.7 },
+  wheelie_blue:    { color: '#2a5598', grit: 'paintedMetal', tileU: 0.7, tileV: 1.05, w: 128, h: 192, rough: 0.7 },
+  wheelie_brown:   { color: '#5e4127', grit: 'paintedMetal', tileU: 0.7, tileV: 1.05, w: 128, h: 192, rough: 0.7 },
+  container_red:   { color: '#8c2f25', grit: 'container', tileU: 2.4, tileV: 2.6, w: 256, h: 256, rough: 0.7, metal: 0.3 },
+  container_blue:  { color: '#2b4f7d', grit: 'container', tileU: 2.4, tileV: 2.6, w: 256, h: 256, rough: 0.7, metal: 0.3 },
+  container_green: { color: '#2f6248', grit: 'container', tileU: 2.4, tileV: 2.6, w: 256, h: 256, rough: 0.7, metal: 0.3 },
+  container_orange:{ color: '#b7652a', grit: 'container', tileU: 2.4, tileV: 2.6, w: 256, h: 256, rough: 0.7, metal: 0.3 },
+  container_grey:  { color: '#6d7276', grit: 'container', tileU: 2.4, tileV: 2.6, w: 256, h: 256, rough: 0.7, metal: 0.3 },
+  pallet:          { color: '#a5875e', grit: 'planks', planks: 3, gaps: 0.75, tileU: 1.2, tileV: 0.15, w: 128, h: 64, rough: 0.9 },
+  crate:           { color: '#9b7a4c', grit: 'planks', planks: 4, gaps: 0.4, frame: true, tileU: 0.9, tileV: 0.9, w: 128, h: 128, rough: 0.9 },
+  barrel_blue:     { color: '#244e8f', grit: 'paintedMetal', bands: [0.3, 0.65], tileU: 1.8, tileV: 0.9, w: 128, h: 96, rough: 0.5, metal: 0.4 },
+  barrel_red:      { color: '#8f2a22', grit: 'paintedMetal', bands: [0.3, 0.65], tileU: 1.8, tileV: 0.9, w: 128, h: 96, rough: 0.5, metal: 0.4 },
+  barrel_rust:     { color: '#6b4a2d', grit: 'paintedMetal', bands: [0.3, 0.65], tileU: 1.8, tileV: 0.9, w: 128, h: 96, rough: 0.6, metal: 0.4 },
+  barrel_black:    { color: '#26282b', grit: 'paintedMetal', bands: [0.3, 0.65], tileU: 1.8, tileV: 0.9, w: 128, h: 96, rough: 0.5, metal: 0.4 },
+  vending_body:    { color: '#b8262e', grit: 'paintedMetal', tileU: 1, tileV: 1.9, w: 128, h: 192, rough: 0.4, metal: 0.3 },
+  vending_front:   { color: '#b8262e', grit: 'vendingFront', unit: true, w: 128, h: 256, rough: 0.3 },
+  stand_white:     { color: '#d9d4c8', grit: 'paintedMetal', tileU: 2.6, tileV: 2.2, w: 256, h: 192, rough: 0.6, metal: 0.2 },
+  stand_yellow:    { color: '#d8b13a', grit: 'paintedMetal', tileU: 2.6, tileV: 2.2, w: 256, h: 192, rough: 0.6, metal: 0.2 },
+  stand_teal:      { color: '#3e8a86', grit: 'paintedMetal', tileU: 2.6, tileV: 2.2, w: 256, h: 192, rough: 0.6, metal: 0.2 },
+  stand_front:     { color: '#d9d4c8', grit: 'standFront', unit: true, w: 256, h: 256, rough: 0.6 },
+  awning_red:      { color: '#c23b2e', grit: 'stripes', stripes: ['#c23b2e', '#efe7da'], tileU: 1.2, tileV: 2, w: 128, h: 64, rough: 0.9 },
+  awning_green:    { color: '#2f7a45', grit: 'stripes', stripes: ['#2f7a45', '#efe7da'], tileU: 1.2, tileV: 2, w: 128, h: 64, rough: 0.9 },
+  awning_blue:     { color: '#2a5aa0', grit: 'stripes', stripes: ['#2a5aa0', '#f1d348'], tileU: 1.2, tileV: 2, w: 128, h: 64, rough: 0.9 },
+  cone:            { color: '#e25c1d', rough: 0.6 },
+  trash_bag:       { color: '#1d1f22', rough: 0.35 },
+  // Ground decals (alpha blended, unit UVs); not exported.
+  decal_oil:       { color: '#1d1d20', grit: 'decal', decal: 'oil', unit: true, size: 128, rough: 0.25, blend: true },
+  decal_tyre:      { color: '#1d1d20', grit: 'decal', decal: 'tyre', unit: true, w: 64, h: 192, rough: 0.6, blend: true },
+  decal_crack:     { color: '#2a2825', grit: 'decal', decal: 'crack', unit: true, size: 128, rough: 0.9, blend: true },
+  decal_weeds:     { color: '#4f6e34', grit: 'decal', decal: 'weeds', unit: true, size: 128, rough: 0.9, blend: true },
+  decal_litter:    { color: '#c8c2b5', grit: 'decal', decal: 'litter', unit: true, size: 128, rough: 0.8, blend: true },
+  decal_drain:     { color: '#2b2b2b', grit: 'decal', decal: 'drain', unit: true, size: 128, rough: 0.6, metal: 0.4, blend: true },
+  decal_dirt:      { color: '#6e5a40', grit: 'decal', decal: 'dirt', unit: true, size: 128, rough: 1, blend: true },
+  decal_flowers:   { color: '#4f6e34', grit: 'decal', decal: 'flowers', unit: true, size: 128, rough: 0.9, blend: true },
+  decal_leaves:    { color: '#8a5a2a', grit: 'decal', decal: 'leaves', unit: true, size: 128, rough: 0.9, blend: true },
   bench_wood:    { color: '#7a5a3c', rough: 0.85 },
   bin:           { color: '#3d5a40', rough: 0.7 },
   bollard:       { color: '#4a4d52', rough: 0.6, metal: 0.4 },
@@ -492,7 +534,7 @@ export function realisticMaterial(key) {
   }
   const look = LOOK[key] ?? LOOK.road;
   const isMarking = key.startsWith('marking');
-  const decal = !!look.unit && /manhole|pothole|expansion|curb_shadow/.test(key);
+  const decal = !!look.unit && /manhole|pothole|expansion|curb_shadow|^decal_/.test(key);
   const textured = look.paint || look.grit;
   const m = new THREE.MeshStandardMaterial({
     color: look.shadowDecal ? '#000000' : textured ? '#ffffff' : look.color,
@@ -500,13 +542,30 @@ export function realisticMaterial(key) {
     roughness: look.rough,
     metalness: look.metal ?? 0,
     alphaTest: look.alphaTest ?? 0,
-    transparent: !!look.shadowDecal,
-    depthWrite: !look.shadowDecal,
+    transparent: !!look.shadowDecal || !!look.blend,
+    depthWrite: !look.shadowDecal && !look.blend,
     polygonOffset: isMarking || decal,
     polygonOffsetFactor: isMarking || decal ? -2 : 0,
     polygonOffsetUnits: isMarking || decal ? -2 : 0,
   });
   if (look.shadowDecal) { m.alphaMap = m.map; m.map = null; m.opacity = 0.9; }
+  if (key === 'vending_front') {
+    // The can window and the panel glow; the night styling sets the strength.
+    if (!cache.has('vending_glow')) {
+      // The front picture itself (coloured cans), masked to the lit parts.
+      const c = document.createElement('canvas'); c.width = look.w; c.height = look.h;
+      const mask = document.createElement('canvas'); mask.width = look.w; mask.height = look.h;
+      vendingGlow(mask.getContext('2d'), mask.width, mask.height);
+      const g = c.getContext('2d');
+      g.drawImage(m.map.image, 0, 0);
+      g.globalCompositeOperation = 'multiply';
+      g.drawImage(mask, 0, 0);
+      g.globalCompositeOperation = 'source-over';
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+      cache.set('vending_glow', t);
+    }
+    m.emissiveMap = cache.get('vending_glow'); m.emissive.set('#fff4dc'); m.emissiveIntensity = 0.3;
+  }
   m.name = key;
   return m;
 }

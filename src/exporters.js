@@ -23,7 +23,7 @@ function exportScene(viewer, meta, { semantic = false } = {}) {
   root.userData = meta;
   const mats = new Map();
   for (const m of viewer.meshes) {
-    if (!m.parent.visible) continue;
+    if (!m.parent.visible || m.userData.material.startsWith('decal_')) continue;   // ground decals are texture-only
     const { group, material } = m.userData;
     const key = semantic ? 'S:' + group : material;
     if (!mats.has(key)) mats.set(key, semantic ? semanticMaterial(group) : exportMaterial(material));
@@ -67,7 +67,7 @@ function featureScene(viewer, meta, features) {
     return g;
   };
   for (const m of viewer.meshes) {
-    if (!m.parent.visible) continue;
+    if (!m.parent.visible || m.userData.material.startsWith('decal_')) continue;   // ground decals are texture-only
     const { group, material, triFeature } = m.userData;
     if (!mats.has(material)) mats.set(material, exportMaterial(material));
     const A = m.geometry.attributes, I = m.geometry.index.array;

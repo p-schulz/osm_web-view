@@ -15,7 +15,10 @@ function spec(key) {
   if (/^(road_unpaved|path_unpaved)$/.test(key)) return { k: 0.8, puddle: true, bias: 0.07 };
   if (key === 'pothole') return { k: 1, puddle: true, bias: 0.35 };
   if (/^(road|sidewalk|path_paved|cycleway|steps|bus_lane|marking_|curb$|manhole|expansion_joint|roof_flat|parapet|helipad|bridge|lu_)/.test(key)) return { k: 1, puddle: true, bias: 0 };
+  if (/^decal_(dirt|flowers|leaves)$/.test(key)) return { k: 0.4, puddle: false, bias: 0 };
+  if (/^decal_/.test(key)) return { k: 1, puddle: true, bias: 0 };
   if (/^(facade_|roller_door)/.test(key)) return { k: 0.5, puddle: false, bias: 0 };
+  if (/^(dumpster_|wheelie_|container_|barrel_|vending_body|stand_|awning_|pallet|crate|cone|trash_bag)/.test(key)) return { k: 0.5, puddle: false, bias: 0 };
   if (/^(roof_tiles|roof_hvac|ballast|sleeper|rail_steel|wall|fence|guard_rail|pole_metal|bench_wood|bin|bollard|hydrant|post_box|cabinet|ad_column|shelter_frame|sign_back|trunk)$/.test(key)) return { k: 0.6, puddle: false, bias: 0 };
   if (/^(ground|grass|forest_floor|farmland|sand|pitch|playground|hedge|foliage|foliage_conifer)$/.test(key)) return { k: 0.4, puddle: false, bias: 0 };
   return null;

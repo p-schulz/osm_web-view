@@ -12,6 +12,7 @@ import { clipPolygon, clipSegment, SegmentGrid, closestOnSegment, frames, offset
 import { assembleRings, pointInRing } from './network.js';
 import { parseLength } from './profile.js';
 import { seaAreas } from './coast.js';
+import { emitProps } from './props.js';
 
 // Draw order (lift) and look per land cover class.
 export const COVER = {
@@ -364,6 +365,20 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
       if (kind === 'street_lamp') out.lamps.push(p.x + toWay.x * 1.3, p.y + toWay.y * 1.3, h, parseLength(t.height) ?? 6);
       counts.furniture++;
     }
+  }
+  // ---------- procedural props and ground decals in open spaces ----------
+  if (o.props !== false) {
+    const P = emitProps(ms, {
+      half, G, ground, nearWay, inBuilding, onBare, ways,
+      covers: covers.filter(c => c.area > 1), uses: areas.uses.filter(c => c.area > 1), urban: net.urbanParsed ?? [],
+      plazaTris: net.plazaTris ?? [], footprints: net.footprints, roads: net.road.edges, paths: net.path.edges,
+      obstacles: out.points, liftOf: z => liftOf(G, z),
+      coverZ: Object.fromEntries(Object.entries(COVER).map(([k, v]) => [k, v.z])),
+      useZ: Object.fromEntries(Object.entries(LANDUSE).map(([k, v]) => [k, v.z])),
+    }, o, feat, counts);
+    out.points.push(...P.points);
+    out.lines.push(...P.lines);
+    out.neon = P.neon;
   }
   out.points = Float32Array.from(out.points);
   out.lamps = Float32Array.from(out.lamps);

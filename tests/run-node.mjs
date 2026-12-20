@@ -318,6 +318,36 @@ function landscapeChecks(c, out, net) {
   check(seaF.length === 1 && Math.abs(seaF[0].area - 3100) < 60, `sea area ${seaF.map(f => f.area)}`);
   check(inMesh(seaM, -285, -251) && !inMesh(seaM, -284, -287) && !inMesh(seaM, -236, -243), 'sea / island / land');
 
+  // Procedural props: present, varied, clear of carriageways, sidewalks and buildings, and
+  // deterministic (a second run gives the same props); switched off they are gone.
+  const propF = new Set(out.features.map((f, i) => (f.kind === 'prop' ? i : -1)).filter(i => i >= 0));
+  const propPts = [];
+  for (const m of out.meshes) for (let t = 0; t < m.triFeature.length; t++) if (propF.has(m.triFeature[t])) {
+    const v = m.indices[t * 3] * 3; propPts.push({ x: m.positions[v], y: -m.positions[v + 2] });
+  }
+  let onRoad = 0, inBld = 0;
+  for (const q of propPts) {
+    for (const e of net.road.edges) for (let k = 0; k < e.pts.length - 1; k++) {
+      const a = e.pts[k], b = e.pts[k + 1], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+      const t = l2 ? Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / l2)) : 0;
+      const d = Math.hypot(a.x + dx * t - q.x, a.y + dy * t - q.y);
+      const left = dx * (q.y - a.y) - dy * (q.x - a.x) > 0, sw = left ? e.prof.left : e.prof.right;
+      if (d < (left ? e.prof.hwL : e.prof.hwR) + (sw.has ? sw.width : 0) - 0.05) { onRoad++; break; }
+    }
+    if (net.footprints.some(fp => !fp.part && pointInRing(q, fp.outer))) inBld++;
+  }
+  console.log(`  props: ${s.props} props (${Object.keys(s.propKinds).length} kinds), ${s.decals} decals; ${onRoad} vertices on roads, ${inBld} in buildings`);
+  check(s.props > 20 && Object.keys(s.propKinds).length >= 8 && s.decals > 500, `prop counts ${s.props} / ${JSON.stringify(s.propKinds)} / ${s.decals}`);
+  check(onRoad === 0 && inBld === 0, `props clear of roads and buildings (${onRoad} / ${inBld})`);
+  check([...propF].every(i => out.features[i].procedural), 'props marked procedural');
+  if (!net.terrain) {
+    const o2 = { ...DEFAULTS, lat: c.lat, lon: c.lon, half: c.half };
+    const again = generate(buildNetwork(c.osm(), o2, null), o2);
+    check(JSON.stringify(again.stats.propKinds) === JSON.stringify(s.propKinds) && again.stats.decals === s.decals, 'props deterministic');
+    const off = generate(buildNetwork(c.osm(), { ...o2, props: false }, null), { ...o2, props: false });
+    check(!off.features.some(f => f.kind === 'prop' || f.kind === 'decal') && !off.meshes.some(m => m.material.startsWith('decal_')), 'props off');
+  }
+
   // Free-roam collision grid: pond and tree trunks block, roads and the playground do not.
   const W = new WorldGrid(out.meshes, c.half, out.objects);
   const at = (x, y) => W.height(x, y, 0, 50);

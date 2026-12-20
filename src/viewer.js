@@ -284,6 +284,8 @@ export class Viewer {
       m.emissiveIntensity = 0.15 + f * 4;
     } else if (key.startsWith('neon_')) {
       m.emissiveIntensity = 0.5 + f * 3.6;
+    } else if (key === 'vending_front') {
+      m.emissiveIntensity = 0.3 + f * 1.4;
     } else if (key === 'skylight') {
       m.emissive.set('#bcd2ff');
       m.emissiveIntensity = f * 0.9;

@@ -37,6 +37,7 @@ and drive it under a top-down camera.
 ![The same street at dusk with neon shop signs and their glow on the pavement](docs/neon.jpg)
 ![Monaco: paved built-up ground, districts with their limits and names](docs/districts.jpg)
 ![Rain after sunset: wet paving, puddles, rain streaks and neon glow](docs/rain.jpg)
+![A procedural food stand on open ground at dusk, with its neon sign and glow](docs/props.jpg)
 
 ## Quick start
 
@@ -105,7 +106,8 @@ semantic GLB / view follow Cityscapes and Mapillary Vistas where the class exist
 | `building` | 70, 70, 70 | walls and roofs |
 | `ground` | 152, 251, 152 | ground plane |
 | `curb_shadow` | 128, 64, 128 | soft shadow strip on the road along curbs (same colour as road) |
-| `signage` | 240, 0, 160 | neon shop signs and their boxes |
+| `signage` | 240, 0, 160 | neon shop signs and their boxes (also on food stands) |
+| `prop` | 170, 110, 50 | procedural props: food stands and carts, dumpsters, containers, pallets, crates, barrels, cones |
 
 In Unreal Engine, import the GLB with the glTF / Interchange importer. It converts the axes and
 the units (m → cm). Each class arrives as its own static mesh and material slot, ready for
@@ -631,6 +633,48 @@ On flat ground the ground plane and all draped layers are built on a 25 m grid. 
 triangles lose depth precision once they are clipped at the near plane, and the layers lifted
 1-2 mm above them would flicker.
 
+## Props and ground detail (procedural)
+
+Option *Props and ground detail in open spaces* (on by default, density sparse / normal /
+dense). The ground between roads and buildings gets the things a lived-in city has. None of
+it comes from OSM: every prop is a feature with `procedural: true` and kind `prop` (decals:
+`decal`), the inspector marks them "procedural", and the result is the same for the same data
+and settings. Switch it off for sensor data that must contain only mapped objects.
+
+Each point has a context: plaza (pedestrian area), park (park or grass), industrial,
+commercial, residential, civic (from land use), urban (built-up ground) or rural. Props are
+placed at anchors:
+
+| anchor | what, by context |
+| --- | --- |
+| building walls away from the street | dumpsters with trash bags, wheelie bin rows, pallet stacks, crates, barrels, containers (industrial), bike racks |
+| paths (not sidewalks) | benches facing the path every 18-32 m, a bin next to every second one, picnic tables in parks, food carts with umbrellas in busy places |
+| outer edge of sidewalks | food stands, vending machines, bike racks, planters, bins, benches |
+| plazas and open lots | planters, benches, stands and carts on plazas; container rows, pallets, barrels, crates and cone circles in industrial yards; picnic tables in parks |
+| ground decals | oil stains, tyre marks, cracks, weeds, litter and drains on paved ground; dirt patches, flowers and leaves on grass |
+
+- **Clearance.** Everything stays clear of carriageways, sidewalks, paths and rails. It also
+  avoids buildings, water, sports pitches, playgrounds and parking lots, trees and mapped
+  furniture, and other props. Wall props only go on walls facing away from a street.
+  Slopes steeper than about 25 cm across a prop are skipped.
+- **Looks.** The models are simple boxes and cylinders with painted, weathered textures.
+  Containers are corrugated, dumpsters and barrels painted and rusty, pallets and crates
+  wooden, awnings and umbrellas striped.
+- **Food stands.** Each carries a generic word on a neon roof sign (FOOD, HOT DOGS, KEBAB,
+  COFFEE, PIZZA, ...; never a brand) that glows from dusk and lights the pavement.
+- **Night and weather.** Vending machines light up at night. Props get wet in the rain, and
+  paved decals take puddles like the ground around them.
+- **Free roam.** Props block movement like furniture: containers and other long props as
+  thick lines, the rest as circles.
+- **Export.** Props are exported (GLB, OBJ, instances; class `prop`, or `furniture` for
+  benches, bins, planters, racks, picnic tables and vending machines). Ground decals are
+  texture-only and are left out of exports, because a plain-colour export would show them
+  as solid squares.
+
+Monaco ±600 m gets about 280 props and 3,900 decals for about 20k extra triangles; ±1500 m
+about 700 props and 3,300 decals for about 36k (the decal grid coarsens with the extent, and
+both are capped). Generation takes about 0.05-0.2 s longer.
+
 ## Tests
 
 ```sh
@@ -659,6 +703,9 @@ The synthetic checks also cover:
   (80 × 80 m triangle minus the island), water / island / land points, and the free-roam
   block; on Monaco the sea share of the extent, water in the south-east and land in the
   north-west, and on terrain the sea surface at sea level with the seabed below it;
+- procedural props: more than 20 props of at least 8 kinds and 500 decals, no prop vertex
+  on a carriageway, sidewalk or building, every prop marked procedural, the same result on a
+  second run, and none with the option off;
 - districts: the municipality relation, a quarter polygon (also mapped as a node), two suburb
   nodes as Voronoi cells, the lookup and parent chain at three points, borders and labels;
 - paved built-up ground around the dense quarter and none in the forest corner, and every
@@ -793,6 +840,10 @@ district overlay, and in free roam checks the time key, the weather key and the 
   no coastline in it, shows as land. Coastline errors in OSM (wrong direction, gaps) give a
   wrong or missing sea; there is no repair beyond joining chains and extending loose ends.
   The sea is flat, with no waves, tides or shore foam.
+- **Props.** Procedural, not mapped: they can stand where nothing stands in reality, and the
+  shapes are generic. Simulated pedestrians walk through them. Wall props need building
+  outlines, so files with building centres only get none there. There are no parked cars,
+  bicycles, people at stands or animated props.
 - **Weathered surfaces.** Textures tile, so the wear pattern repeats every 11 m on asphalt and
   every few slabs on paving. Grime is per material, not per building. Roller doors are closed
   and do not animate. Exhaust fans spin only in the viewer. There are no rooftop pipes, fire
