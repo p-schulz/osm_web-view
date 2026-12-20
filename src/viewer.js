@@ -1,0 +1,492 @@
+// three.js viewer: scene setup, layer handling, colour modes, picking.
+
+import * as THREE from 'three';
+import { MapControls } from 'three/addons/controls/MapControls.js';
+import { realisticMaterial, semanticMaterial, windowGlow, glowTexture } from './materials.js';
+import { lightingAt, sunPosition, SkyTexture, RetroPass, presetHour } from './lighting.js';
+import { Weather } from './weather.js';
+import { NEON_COLOURS } from './surfaces.js';
+
+export class Viewer {
+  constructor(container) {
+    this.container = container;
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, logarithmicDepthBuffer: true });
+    r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.05;
+    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(r.domElement);
+
+    this.scene = new THREE.Scene();
+    this.sky = new THREE.Color('#b9c8d6');
+    this.scene.background = this.sky;
+    this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 20000);
+    this.camera.position.set(0, 250, 250);
+
+    this.controls = new MapControls(this.camera, r.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.12;
+    this.controls.maxPolarAngle = Math.PI * 0.495;
+    this.controls.screenSpacePanning = false;
+
+    this.hemi = new THREE.HemisphereLight('#dfe9f3', '#5b5348', 1.4);
+    this.scene.add(this.hemi);
+    this.sun = new THREE.DirectionalLight('#fff4e0', 2.2);
+    this.sun.position.set(-0.45, 1, 0.35).multiplyScalar(500);
+    this.sun.shadow.mapSize.set(4096, 4096);
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.05;
+    this.scene.add(this.sun, this.sun.target);
+
+    this.root = new THREE.Group();
+    this.root.name = 'osm_mesh';
+    this.scene.add(this.root);
+    this.groups = new Map();
+    this.meshes = [];
+    this.features = [];
+    this.colorMode = 'realistic';
+    this.wireframe = false;
+    this.highlightMesh = null;
+    this.matCache = new Map();
+
+    // Clock: local solar time in hours, day of year, latitude; rate in clock hours per second.
+    this.clock = { hour: 13, doy: 172, lat: 48, rate: 0 };
+    this.tween = null;
+    this.night = 0;
+    this.light = null;
+    this.lightKey = '';
+    this.fogColor = new THREE.Color('#b9c8d6');
+    this.fogBase = { near: 750, far: 2100 };
+    this.skyTex = new SkyTexture();
+    this.skyBg = this.skyTex.texture;
+    this.weather = new Weather();
+    this.scene.add(this.weather.rainFx.mesh);
+    this.focus = null;        // rain centre; defaults to the orbit target
+    this._wetShown = -1;
+    this.retro = null;
+    this.lampPools = null;
+    this.raycaster = new THREE.Raycaster();
+    this.onPick = null;
+    this.onHover = null;
+    let down = null;
+    r.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+    r.domElement.addEventListener('pointerup', e => {
+      if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && e.button === 0) this.pick(e);
+      down = null;
+    });
+    r.domElement.addEventListener('pointermove', e => this.onHover?.(this.groundPoint(e)));
+
+    this.applyLighting(true);
+    new ResizeObserver(() => this.resize()).observe(container);
+    this.resize();
+    r.setAnimationLoop(() => {
+      this.controls.update();
+      const now = performance.now(), dt = Math.min(0.1, (now - (this._last ?? now)) / 1000);
+      this._last = now;
+      // Rooftop exhaust fans spin (all fans share one texture).
+      const fan = this.matCache.get('R:roof_fan');
+      if (fan?.map) fan.map.rotation -= dt * 7;
+      this.onTick?.();
+      this.step(dt);
+      if (this.retro) this.retro.render(r, this.scene, this.camera);
+      else r.render(this.scene, this.camera);
+      this.onFrame?.();
+    });
+  }
+
+  resize() {
+    const w = this.container.clientWidth, h = this.container.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  material(group, key) {
+    const k = this.colorMode === 'semantic' ? 'S:' + group : 'R:' + key;
+    let m = this.matCache.get(k);
+    if (!m) {
+      m = this.colorMode === 'semantic' ? semanticMaterial(group) : realisticMaterial(key);
+      if (this.colorMode !== 'semantic') { m.userData.key = key; this.styleNight(m); this.weather.patch(m, key); }
+      this.matCache.set(k, m);
+    }
+    m.wireframe = this.wireframe;
+    return m;
+  }
+
+  clear() {
+    for (const m of this.meshes) m.geometry.dispose();
+    this.root.clear();
+    this.groups.clear();
+    this.meshes = [];
+    this.clearHighlight();
+  }
+
+  setResult(result, half) {
+    this.clear();
+    this.features = result.features;
+    this.half = half;
+    for (const m of result.meshes) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(m.uvs, 2));
+      g.setIndex(new THREE.BufferAttribute(m.indices, 1));
+      g.computeVertexNormals();
+      g.computeBoundingSphere();
+      const mesh = new THREE.Mesh(g, this.material(m.group, m.material));
+      mesh.name = `${m.group}__${m.material}`;
+      mesh.userData = { group: m.group, material: m.material, triFeature: m.triFeature };
+      mesh.receiveShadow = true;
+      mesh.castShadow = m.group !== 'ground';
+      let grp = this.groups.get(m.group);
+      if (!grp) {
+        grp = new THREE.Group();
+        grp.name = m.group;
+        this.groups.set(m.group, grp);
+        this.root.add(grp);
+      }
+      grp.add(mesh);
+      this.meshes.push(mesh);
+    }
+    const s = this.sun.shadow.camera;
+    s.left = s.bottom = -half; s.right = s.top = half;
+    s.near = 1; s.far = 3000;
+    s.updateProjectionMatrix();
+    this.camera.far = Math.max(5000, half * 10);
+    this.camera.updateProjectionMatrix();
+    this.fogBase = { near: half * 2.5, far: half * 7 };
+    this.scene.fog = new THREE.Fog(this.fogColor, this.fogBase.near, this.fogBase.far);
+    this.applyBackground();
+    this.setLamps(result.objects?.lamps ?? null);
+    this.setNeon(result.objects?.neon ?? null);
+  }
+
+  // Coloured glow on the pavement in front of shop signs at night.
+  setNeon(list) {
+    if (this.neonPools) { this.scene.remove(this.neonPools); this.neonPools.geometry.dispose(); this.neonPools = null; }
+    if (!list?.length) return;
+    const n = list.length / 4;
+    const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({ map: glowTexture('spot'), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    const mesh = new THREE.InstancedMesh(geo, mat, n);
+    const m4 = new THREE.Matrix4(), col = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      m4.compose(new THREE.Vector3(list[i * 4], list[i * 4 + 2] + 0.25, -list[i * 4 + 1]), new THREE.Quaternion(), new THREE.Vector3(7, 1, 7));
+      mesh.setMatrixAt(i, m4);
+      mesh.setColorAt(i, col.set(NEON_COLOURS[list[i * 4 + 3] % NEON_COLOURS.length]));
+    }
+    mesh.name = 'neon_pools';
+    mesh.renderOrder = 3;
+    mesh.frustumCulled = false;
+    this.neonPools = mesh;
+    this.scene.add(mesh);
+    this.updateLampPools();
+  }
+
+  // ---------- clock, lighting and weather ----------
+  // Partial update: {hour, doy, lat, rate}. Applies at once (no transition).
+  setClock(c) {
+    this.tween = null;
+    Object.assign(this.clock, c);
+    this.clock.hour = ((this.clock.hour % 24) + 24) % 24;
+    this.applyLighting(true);
+  }
+  // Smooth transition to a clock time: 'forward' runs the clock ahead (through the night if
+  // needed), 'shortest' takes the shorter way round.
+  animateTo(hour, { dur = 2.5, dir = 'forward' } = {}) {
+    const from = this.clock.hour;
+    let d = ((hour - from) % 24 + 24) % 24;
+    if (dir === 'shortest' && d > 12) d -= 24;
+    if (Math.abs(d) < 1 / 120) return;
+    this.tween = { from, d, t: 0, dur };
+  }
+  // Preset times (dawn, day, dusk, night) for the current date and latitude.
+  presetHour(name) { return presetHour(name, this.clock.lat, this.clock.doy); }
+  // Partial update: {rain, fog} in 0..1; {puddles, wet} to set the current state directly.
+  setWeather(w) {
+    const W = this.weather;
+    for (const k of ['rain', 'fog', 'puddles', 'wet']) if (w[k] != null) W[k] = Math.max(0, Math.min(k === 'puddles' ? 0.4 : 1, +w[k]));
+    if (w.puddles != null && W.puddles > 0) W.wet = Math.max(W.wet, 0.3);
+    W.sync();
+    this.applyLighting(true);
+  }
+  // Back-compatible preset switch.
+  setTimeOfDay(name, animate = false) {
+    const h = this.presetHour(name);
+    if (animate) this.animateTo(h); else this.setClock({ hour: h });
+  }
+  step(dt) {
+    const c = this.clock;
+    if (this.tween) {
+      const T = this.tween;
+      T.t = Math.min(1, T.t + dt / T.dur);
+      const e = T.t * T.t * (3 - 2 * T.t);
+      c.hour = (((T.from + T.d * e) % 24) + 24) % 24;
+      if (T.t >= 1) this.tween = null;
+    } else if (c.rate) c.hour = (((c.hour + c.rate * dt) % 24) + 24) % 24;
+    const sunK = this.light ? Math.max(0, Math.min(1, this.light.sunI / 2)) : 0.5;
+    this.weather.update(dt, sunK);
+    this.applyLighting(false);
+    if (Math.abs(this.weather.wet - this._wetShown) > 0.02) { this._wetShown = this.weather.wet; this.updateLampPools(); }
+    const center = this.focus ?? this.controls.target;
+    // Rain streaks take the sky light, but stay visible at night (city light).
+    const tint = this.light ? this.light.hemiSky.clone().multiplyScalar(Math.min(1.2, this.light.hemiI * 0.62)).addScalar(0.06 + 0.22 * this.night) : null;
+    this.weather.rainFx.mesh.visible = this.colorMode !== 'semantic';
+    if (this.colorMode !== 'semantic') this.weather.rainFx.update(dt, this.weather.rain, center, this.camera.position.distanceTo(center), tint);
+  }
+  // Recompute sun, sky, fog and night styling when the clock or the weather changed.
+  applyLighting(force) {
+    const c = this.clock, W = this.weather;
+    const key = `${Math.round(c.hour * 240)}|${c.doy}|${c.lat.toFixed(2)}|${W.rain.toFixed(3)}|${W.fog.toFixed(3)}`;
+    if (!force && key === this.lightKey) return;
+    this.lightKey = key;
+    const sun = sunPosition(c.lat, c.hour, c.doy);
+    const L = this.light = lightingAt(sun, W);
+    this.sunPos = sun;
+    this.sun.position.copy(L.dir).multiplyScalar(500);
+    this.sun.color.copy(L.lightColor); this.sun.intensity = L.sunI;
+    this.hemi.color.copy(L.hemiSky); this.hemi.groundColor.copy(L.hemiGround); this.hemi.intensity = L.hemiI;
+    this.renderer.toneMappingExposure = L.exposure;
+    this.fogColor.copy(L.fog);
+    this.skyTex.set(L.sky);
+    W.setSky(L.sky, L.dark);
+    this.applyBackground();
+    if (force || Math.abs(L.dark - this.night) > 0.004) {
+      this.night = L.dark;
+      for (const m of this.matCache.values()) if (m.userData.key) this.styleNight(m);
+      this.updateLampPools();
+    }
+    this.onLighting?.(L);
+  }
+  applyBackground() {
+    const sem = this.colorMode === 'semantic';
+    this.scene.background = sem ? new THREE.Color('#000000') : this.skyBg;
+    const f = this.scene.fog;
+    if (!f) return;
+    f.color.set(sem ? '#000000' : this.fogColor);
+    // Fog thickens the air from the full extent down to about 45 m; rain adds a little haze.
+    const amt = sem ? 0 : Math.min(1, Math.max(this.weather.fog, this.weather.rain * 0.3));
+    const far = Math.exp(Math.log(this.fogBase.far) + (Math.log(45) - Math.log(this.fogBase.far)) * Math.pow(amt, 0.7));
+    f.far = far;
+    f.near = amt > 0 ? Math.min(this.fogBase.near, far * (0.35 - 0.3 * amt)) : this.fogBase.near;
+  }
+  // Lit windows and glowing lamp heads, scaled by how dark it is.
+  styleNight(m) {
+    const key = m.userData.key, f = this.night;
+    if (key.startsWith('facade_')) {
+      const glow = windowGlow(key);
+      if (!glow) return;
+      if (m.emissiveMap !== glow) { m.emissiveMap = glow; m.needsUpdate = true; }
+      m.emissive.set('#ffd9a6');
+      m.emissiveIntensity = f * 1.8;
+    } else if (key === 'lamp') {
+      m.emissive.set('#ffdf9e');
+      m.emissiveIntensity = 0.15 + f * 4;
+    } else if (key.startsWith('neon_')) {
+      m.emissiveIntensity = 0.5 + f * 3.6;
+    } else if (key === 'skylight') {
+      m.emissive.set('#bcd2ff');
+      m.emissiveIntensity = f * 0.9;
+    } else if (key === 'shelter_glass') {
+      m.emissive.set('#cfe6ff');
+      m.emissiveIntensity = f * 0.6;
+    }
+  }
+  // Pools of light under street lamps (additive ground decals).
+  setLamps(lamps) {
+    if (this.lampPools) { this.scene.remove(this.lampPools); this.lampPools.geometry.dispose(); this.lampPools = null; }
+    if (!lamps?.length) return;
+    const n = lamps.length / 4;
+    const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({ map: glowTexture('spot'), color: '#ffcf7a', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    const mesh = new THREE.InstancedMesh(geo, mat, n);
+    const m4 = new THREE.Matrix4();
+    for (let i = 0; i < n; i++) {
+      const x = lamps[i * 4], y = lamps[i * 4 + 1], h = lamps[i * 4 + 2], H = lamps[i * 4 + 3];
+      const r = 2.2 * H;
+      m4.compose(new THREE.Vector3(x, h + 0.06, -y), new THREE.Quaternion(), new THREE.Vector3(r, 1, r));
+      mesh.setMatrixAt(i, m4);
+    }
+    mesh.name = 'street_light_pools';
+    mesh.renderOrder = 3;
+    mesh.frustumCulled = false;
+    this.lampPools = mesh;
+    this.scene.add(mesh);
+    this.updateLampPools();
+  }
+  updateLampPools() {
+    // Wet ground reflects more of the light.
+    const wet = 1 + 0.7 * this.weather.wet;
+    if (this.neonPools) {
+      this.neonPools.visible = this.night > 0.15 && this.colorMode !== 'semantic';
+      this.neonPools.material.opacity = Math.min(1, this.night * 0.6 * wet);
+    }
+    if (!this.lampPools) return;
+    this.lampPools.visible = this.night > 0.15 && this.colorMode !== 'semantic';
+    this.lampPools.material.opacity = Math.min(1, this.night * 0.7 * wet);
+  }
+
+  // ---------- districts ----------
+  // Border ribbons (municipalities wide and yellow, districts narrow and magenta, approximate
+  // node-based cells dimmer) and name labels that keep their screen size.
+  setDistricts(D) {
+    if (this.districtGroup) {
+      this.scene.remove(this.districtGroup);
+      this.districtGroup.traverse(o => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
+      this.districtGroup = null;
+    }
+    if (!D?.regions?.length) return;
+    const G = new THREE.Group();
+    G.name = 'districts';
+    G.visible = !!this.showDistrictsOn;
+    const pos = [], col = [], idx = [];
+    const c = new THREE.Color();
+    for (const L of D.lines) {
+      const r = D.regions[L.id], coarse = r.level < 9;
+      const w = coarse ? 3.2 : 1.6;
+      c.set(coarse ? '#ffd23a' : '#ff4fd8').multiplyScalar(r.approximate ? 0.6 : 1);
+      const P = L.pts, n = P.length / 3;
+      for (let i = 0; i < n; i++) {
+        const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+        let tx = P[b * 3] - P[a * 3], ty = P[b * 3 + 1] - P[a * 3 + 1];
+        const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
+        const x = P[i * 3], y = P[i * 3 + 1], h = P[i * 3 + 2] + 0.35;
+        const base = pos.length / 3;
+        pos.push(x - ty * w / 2, h, -(y + tx * w / 2), x + ty * w / 2, h, -(y - tx * w / 2));
+        col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+        if (i < n - 1) idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+      }
+    }
+    if (pos.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.setIndex(idx);
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, fog: false }));
+      m.renderOrder = 6;
+      m.frustumCulled = false;
+      G.add(m);
+    }
+    for (const r of D.regions) {
+      if (!r.cells && r.level >= 9) continue;
+      if (!r.cells && D.regions.some(q => q.parent === r.id && q.cells)) continue;   // parent only
+      const parent = r.parent >= 0 ? D.regions[r.parent].name : '';
+      const sub = [parent, r.approximate ? 'approximate' : ''].filter(Boolean).join(' · ');
+      const cv = document.createElement('canvas'), g2 = cv.getContext('2d');
+      const big = r.level < 9 ? 54 : 44;
+      g2.font = `800 ${big}px Arial, Helvetica, sans-serif`;
+      const W = Math.ceil(Math.max(g2.measureText(r.name.toUpperCase()).width, sub.length * 16) + 40);
+      cv.width = W; cv.height = 110;
+      g2.font = `800 ${big}px Arial, Helvetica, sans-serif`; g2.textAlign = 'center'; g2.textBaseline = 'middle';
+      g2.lineWidth = 8; g2.strokeStyle = 'rgba(0,0,0,0.75)'; g2.strokeText(r.name.toUpperCase(), W / 2, 42);
+      g2.fillStyle = r.level < 9 ? '#ffd23a' : '#ffffff'; g2.fillText(r.name.toUpperCase(), W / 2, 42);
+      if (sub) { g2.font = '600 26px Arial, Helvetica, sans-serif'; g2.lineWidth = 6; g2.strokeText(sub, W / 2, 90); g2.fillStyle = '#ffb0ee'; g2.fillText(sub, W / 2, 90); }
+      const t = new THREE.CanvasTexture(cv);
+      t.colorSpace = THREE.SRGBColorSpace;
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, depthWrite: false, sizeAttenuation: false, toneMapped: false, fog: false }));
+      const k = 0.075;
+      sp.scale.set((k * W) / 110, k, 1);
+      sp.position.set(r.label.x, r.label.h + 25, -r.label.y);
+      sp.renderOrder = 7;
+      sp.userData.region = r.id;
+      G.add(sp);
+    }
+    this.districtGroup = G;
+    this.scene.add(G);
+  }
+  showDistricts(v) { this.showDistrictsOn = v; if (this.districtGroup) this.districtGroup.visible = v; }
+
+  // ---------- retro pixel style ----------
+  setRetro(on, scale = 3) {
+    if (on && !this.retro) this.retro = new RetroPass(scale);
+    else if (!on && this.retro) { this.retro.dispose(); this.retro = null; }
+    if (this.retro) this.retro.scale = scale;
+  }
+
+  frame(half) {
+    this.controls.target.set(0, 0, 0);
+    this.camera.position.set(half * 0.15, half * 0.9, half * 0.95);
+    this.controls.update();
+  }
+
+  setGroupVisible(group, v) {
+    const g = this.groups.get(group);
+    if (g) g.visible = v;
+  }
+
+  setColorMode(mode) {
+    this.colorMode = mode;
+    this.applyBackground();
+    this.updateLampPools();
+    for (const m of this.meshes) m.material = this.material(m.userData.group, m.userData.material);
+  }
+
+  setWireframe(v) {
+    this.wireframe = v;
+    for (const m of this.meshes) m.material.wireframe = v;
+  }
+
+  setShadows(v) {
+    this.renderer.shadowMap.enabled = v;
+    this.sun.castShadow = v;
+    for (const m of this.meshes) m.material.needsUpdate = true;
+  }
+
+  ndc(e) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+  }
+
+  groundPoint(e) {
+    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    const p = new THREE.Vector3();
+    return this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p) ? p : null;
+  }
+
+  pick(e) {
+    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    const targets = this.meshes.filter(m => m.parent.visible && m.userData.group !== 'ground');
+    const hit = this.raycaster.intersectObjects(targets, false)[0];
+    // Dynamic objects (traffic) win when they are in front.
+    const extra = this.extraPick?.(this.raycaster);
+    if (extra && (!hit || extra.distance < hit.distance)) { this.clearHighlight(); this.onPickAgent?.(extra.agent); return; }
+    this.onPickAgent?.(null);
+    if (!hit) { this.clearHighlight(); this.onPick?.(null); return; }
+    const fi = hit.object.userData.triFeature[hit.faceIndex];
+    this.highlight(fi);
+    this.onPick?.({ feature: this.features[fi], index: fi, point: hit.point, group: hit.object.userData.group });
+  }
+
+  clearHighlight() {
+    if (this.highlightMesh) {
+      this.highlightMesh.geometry.dispose();
+      this.scene.remove(this.highlightMesh);
+      this.highlightMesh = null;
+    }
+  }
+
+  highlight(fi) {
+    this.clearHighlight();
+    const pos = [];
+    for (const m of this.meshes) {
+      const tf = m.userData.triFeature;
+      const P = m.geometry.attributes.position.array, I = m.geometry.index.array;
+      for (let t = 0; t < tf.length; t++) {
+        if (tf[t] !== fi) continue;
+        for (let k = 0; k < 3; k++) { const v = I[t * 3 + k] * 3; pos.push(P[v], P[v + 1] + 0.03, P[v + 2]); }
+      }
+    }
+    if (!pos.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    this.highlightMesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+      color: '#ffb000', transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, toneMapped: false,
+    }));
+    this.scene.add(this.highlightMesh);
+  }
+
+  azimuth() { return this.controls.getAzimuthalAngle(); }
+
+  screenshot() { return this.renderer.domElement.toDataURL('image/png'); }
+}

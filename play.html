@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OSM free roam</title>
+<link rel="stylesheet" href="css/play.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+</script>
+</head>
+<body>
+<main id="view"></main>
+
+<div id="hud" hidden>
+  <div id="mode">On foot</div>
+  <div id="speed"></div>
+  <div id="hint"></div>
+  <div id="hudDistrict"></div>
+</div>
+<div id="clock" hidden><span id="clockTime">13:00</span> <span id="clockWx"></span></div>
+<div id="district" hidden><b id="districtName"></b><span id="districtParent"></span></div>
+<canvas id="minimap" width="220" height="220" hidden></canvas>
+<div id="keys" hidden>
+  <b>W/S</b> or <b>↑/↓</b> move · <b>A/D</b> or <b>←/→</b> turn · <b>Shift</b> run · <b>Space</b> handbrake ·
+  <b>E</b> enter / leave a vehicle · <b>T</b> tilt · <b>+/−</b> zoom · <b>N</b> next time of day · <b>,/.</b> hour back / ahead · <b>G</b> weather · <b>R</b> retro style · <b>C</b> colours · <b>V</b> trees · <b>M</b> map · <b>P</b> pause traffic · <b>H</b> hide help
+</div>
+<div id="flash" hidden></div>
+
+<section id="start">
+  <h1>Free roam</h1>
+  <p>Walk around the generated streets, take over a vehicle from the traffic and drive it, seen from above.</p>
+  <form id="start-form" autocomplete="off">
+    <input id="q" type="search" placeholder="Search a place, or enter lat, lon" aria-label="Location search" required>
+    <button type="submit" class="primary">Play here</button>
+  </form>
+  <div class="row">
+    <label>Extent
+      <select id="half">
+        <option value="200">400 × 400 m</option>
+        <option value="300" selected>600 × 600 m</option>
+        <option value="500">1 × 1 km</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" id="terrain" checked> Terrain</label>
+    <label>Time of day
+      <select id="startTime"><option value="dawn">Dawn</option><option value="day" selected>Day</option><option value="dusk">Dusk</option><option value="night">Night</option></select>
+    </label>
+    <label>Weather
+      <select id="startWeather"><option value="clear" selected>Clear</option><option value="fog">Fog</option><option value="rain">Rain</option><option value="storm">Heavy rain</option></select>
+    </label>
+    <label class="check"><input type="checkbox" id="startRetro"> Retro pixel style</label>
+    <label class="button file">Load bundle or OSM file<input id="file" type="file" accept=".osm,.xml,.json,.gz,application/json,application/gzip,text/xml"></label>
+  </div>
+  <div id="status" role="status"></div>
+  <p class="small">Opened from the generator with <b>Free roam</b>, this page takes over the loaded area directly.
+    Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, ODbL.
+    Search by Nominatim, data via Overpass API, elevation from Terrain Tiles.</p>
+</section>
+
+<script type="module" src="src/play/main.js"></script>
+</body>
+</html>

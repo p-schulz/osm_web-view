@@ -1,0 +1,14 @@
+{
+  "name": "osm-mesh-generator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser-based procedural road and sidewalk mesh generator for OpenStreetMap data",
+  "scripts": {
+    "serve": "python3 -m http.server 8000",
+    "test": "node tests/run-node.mjs",
+    "e2e": "node tests/e2e.cjs",
+    "fixtures": "node tools/make-synthetic.mjs"
+  },
+  "license": "MIT"
+}

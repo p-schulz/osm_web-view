@@ -1,0 +1,442 @@
+// Headless pipeline test: parse -> network -> mesh, with geometric sanity checks.
+// Usage: node tests/run-node.mjs
+
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { parseOSMText } from '../src/osm.js';
+import { createProjection } from '../src/geo.js';
+import { buildNetwork } from '../src/network.js';
+import { generate, DEFAULTS, networkJSON } from '../src/generator.js';
+import { loadTerrain, HeightGrid } from '../src/terrain.js';
+import { makeBundle, readInput } from '../src/bundle.js';
+import { syntheticOSM, ORIGIN } from './synthetic.mjs';
+import { TrafficSim, DT } from '../src/traffic/sim.js';
+import { WorldGrid } from '../src/play/world.js';
+import { pointInRing } from '../src/network.js';
+import { districtIdAt, districtChain } from '../src/districts.js';
+import { sunPosition, sunTimes, dayOfYear, presetHour } from '../src/sun.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const fx = f => join(here, 'fixtures', f);
+const fixtureTiles = async url => {
+  const [z, x, y] = url.match(/(\d+)\/(\d+)\/(\d+)\.png$/).slice(1);
+  return readFileSync(fx(`terrain/${z}/${x}/${y}.png`));
+};
+// Analytic terrain for the synthetic set: a 4 % slope to the north-east plus a 12 m hill.
+const synthTerrain = half => {
+  const step = 2, x0 = -half - 20, n = Math.ceil((2 * (half + 20)) / step) + 1;
+  const d = new Float32Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = x0 + i * step, y = x0 + j * step;
+    d[j * n + i] = 0.03 * x + 0.025 * y + 12 * Math.exp(-((x - 100) ** 2 + (y - 100) ** 2) / (2 * 50 ** 2));
+  }
+  return new HeightGrid(x0, step, n, d, 520);
+};
+const monaco = () => parseOSMText(gunzipSync(readFileSync(fx('monaco.osm.gz'))).toString('utf8'));
+
+const cases = [
+  { name: 'synthetic', osm: () => syntheticOSM(), lat: ORIGIN.lat, lon: ORIGIN.lon, half: 300, traffic: { seconds: 300, density: 3, maxOverlaps: 0 } },
+  { name: 'synthetic+terrain', osm: () => syntheticOSM(), lat: ORIGIN.lat, lon: ORIGIN.lon, half: 300, terrain: () => synthTerrain(300), traffic: { seconds: 120, density: 3, maxOverlaps: 0 } },
+  { name: 'monaco', osm: monaco, lat: 43.7384, lon: 7.4246, half: 600, traffic: { seconds: 300, density: 1, maxOverlaps: 30 } },
+  { name: 'monaco+terrain', osm: monaco, lat: 43.7384, lon: 7.4246, half: 600, bundle: true,
+    terrain: () => loadTerrain(createProjection(43.7384, 7.4246), 600, { fetchTile: fixtureTiles }) },
+  { name: 'west-oakland', osm: () => parseOSMText(readFileSync(fx('West-Oakland.osm'), 'utf8')), lat: 37.8076, lon: -122.3004, half: 250 },
+];
+
+let failed = 0;
+const check = (cond, msg) => { if (!cond) { failed++; console.log('  FAIL', msg); } };
+
+// Height of the conformed ground grid (two triangles per cell, split a-d) at (x, y).
+function groundSampler(m, half) {
+  const P = m.positions, N = Math.round(Math.sqrt(P.length / 3)), n = N - 1, step = (2 * half) / n;
+  const H = (i, j) => P[(j * N + i) * 3 + 1];
+  return (x, y) => {
+    const fx = (x + half) / step, fy = (y + half) / step;
+    const i = Math.min(n - 1, Math.max(0, Math.floor(fx))), j = Math.min(n - 1, Math.max(0, Math.floor(fy)));
+    const u = fx - i, v = fy - j;
+    const a = H(i, j), b = H(i + 1, j), c = H(i, j + 1), d = H(i + 1, j + 1);
+    return v <= u ? a + u * (b - a) + v * (d - b) : a + u * (d - c) + v * (c - a);
+  };
+}
+
+for (const c of cases) {
+  const t0 = performance.now();
+  const osm = c.osm();
+  const terrain = c.terrain ? await c.terrain() : null;
+  const tParse = performance.now() - t0;
+  const opts = { ...DEFAULTS, lat: c.lat, lon: c.lon, half: c.half };
+  const net = buildNetwork(osm, opts, terrain);
+  const out = generate(net, opts);
+  const json = networkJSON(net, { lat: c.lat, lon: c.lon });
+  console.log(`\n[${c.name}] load ${tParse.toFixed(0)} ms, network+mesh ${(performance.now() - t0 - tParse).toFixed(0)} ms`);
+  const { trianglesByGroup, ...brief } = out.stats;
+  console.log('  stats', JSON.stringify(brief));
+
+  let verts = 0, tris = 0, degenerate = 0, downFacing = 0;
+  for (const m of out.meshes) {
+    const P = m.positions, I = m.indices;
+    verts += P.length / 3; tris += I.length / 3;
+    check(P.every(Number.isFinite), `${m.group}/${m.material}: non-finite position`);
+    check(m.uvs.every(Number.isFinite), `${m.group}/${m.material}: non-finite uv`);
+    check(m.triFeature.length === I.length / 3, `${m.group}: triFeature length`);
+    let maxI = 0;
+    for (let i = 0; i < I.length; i += 3) {
+      const a = I[i] * 3, b = I[i + 1] * 3, cc = I[i + 2] * 3;
+      maxI = Math.max(maxI, I[i], I[i + 1], I[i + 2]);
+      const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+      const vx = P[cc] - P[a], vy = P[cc + 1] - P[a + 1], vz = P[cc + 2] - P[a + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      if (Math.hypot(nx, ny, nz) / 2 < 1e-8) degenerate++;
+      const horizontal = ['road', 'junction', 'parking', 'marking', 'crossing', 'ground', 'pedestrian_area', 'island', 'bus_lane'].includes(m.group);
+      // Horizontal surfaces must face up; on terrain only near-vertical walls may face sideways.
+      if (horizontal && ny < 0 && Math.abs(ny) > 0.2 * Math.hypot(nx, nz)) downFacing++;
+    }
+    check(maxI < P.length / 3, `${m.group}: index out of range`);
+  }
+  console.log(`  meshes ${out.meshes.length}, vertices ${verts}, triangles ${tris}, degenerate ${degenerate}, down-facing ${downFacing}`);
+  console.log('  groups', out.meshes.map(m => `${m.group}/${m.material}:${m.indices.length / 3}`).join(' '));
+  console.log(`  network json: ${json.edges.length} edges, ${json.junctions.length} junctions`);
+  check(tris > 0, 'no triangles');
+  check(downFacing === 0, 'down-facing horizontal triangles');
+  check(degenerate / Math.max(tris, 1) < 0.02, 'too many degenerate triangles');
+
+  if (c.name === 'synthetic') {
+    // Semantic checks on the synthetic set.
+    const edge = id => net.road.edges.find(e => e.wayIds.includes(id));
+    check(edge(4)?.prof.left.src === 'inferred' && edge(4)?.prof.right.src === 'inferred', 'inferred sidewalks kept in the built-up centre');
+    const dual = net.road.edges.find(e => e.prof.cls === 'primary' && !e.prof.oneway && e.pts[0].y < -150);
+    check(dual?.prof.left.src === 'not-built-up', `rural primary sidewalks dropped (got ${dual?.prof.left.src})`);
+    check(out.stats.stopLines >= 3 && out.stats.giveWayLines >= 1 && out.stats.turnArrows >= 4, 'stop / give-way lines and turn arrows');
+    check(out.meshes.some(m => m.group === 'parking'), 'parking band mesh');
+    check(out.stats.medianCorners >= 1 && out.stats.polygonFallbacks === 0, 'median corners without fallbacks');
+    check(out.stats.liftedBridges === 4, `bridges lifted over road / rail (got ${out.stats.liftedBridges})`);
+    check(out.meshes.some(m => m.group === 'rail' && m.material === 'ballast') && out.stats.sleepers > 500, `rail bed and sleepers (${out.stats.sleepers})`);
+    const trams = net.rail.edges.filter(e => e.prof.cls === 'tram');
+    check(trams.length === 2 && trams.every(e => e.prof.embedded), 'trams detected as embedded');
+    // Buildings: 12 footprints, the outline with parts is replaced by its 2 parts.
+    check(out.stats.buildings === 12 && out.stats.buildingOutlinesReplaced === 1, `buildings ${out.stats.buildings}, replaced ${out.stats.buildingOutlinesReplaced}`);
+    const bmax = (x0, y0, x1, y1) => {
+      let h = -Infinity;
+      for (const m of out.meshes) if (m.group === 'building' && m.material.startsWith('roof_') && m.material !== 'roof_hvac' && m.material !== 'roof_fan') for (let i = 0; i < m.positions.length; i += 3) {
+        const x = m.positions[i], y = -m.positions[i + 2];
+        if (x >= x0 && x <= x1 && y >= y0 && y <= y1) h = Math.max(h, m.positions[i + 1]);
+      }
+      return h;
+    };
+    // House: 2 levels (6.5 m) + gabled roof 0.7 x half depth (4 m) = 9.3 m.
+    check(Math.abs(bmax(176, 96, 186, 104) - 9.3) < 0.05, `house ridge ${bmax(176, 96, 186, 104).toFixed(2)} m`);
+    check(Math.abs(bmax(176, 156, 186, 166) - 12) < 0.05, `office height ${bmax(176, 156, 186, 166).toFixed(2)} m`);
+    check(Math.abs(bmax(195, 156, 203, 164) - 30) < 0.05, `tower part height ${bmax(195, 156, 203, 164).toFixed(2)} m`);
+    check(out.stats.railFlush > 120, `flush rails at level crossing and tram (${out.stats.railFlush.toFixed(0)} m)`);
+    // Areas: closed way (30 x 30 m) + multipolygon 50 x 40 m with a 10 x 10 m hole.
+    const triArea = g => out.meshes.filter(m => m.group === g).reduce((acc, m) => {
+      const P = m.positions, I = m.indices;
+      for (let t = 0; t < I.length; t += 3) {
+        const [a, b, d] = [I[t] * 3, I[t + 1] * 3, I[t + 2] * 3];
+        acc += Math.abs((P[b] - P[a]) * (P[d + 2] - P[a + 2]) - (P[b + 2] - P[a + 2]) * (P[d] - P[a])) / 2;
+      }
+      return acc;
+    }, 0);
+    const pa = triArea('pedestrian_area');
+    check(Math.abs(pa - 2800) < 5, `pedestrian area ${pa.toFixed(1)} m² (expected 2800 with hole)`);
+    check(out.meshes.some(m => m.group === 'island'), 'traffic island mesh');
+    const street = edge(net.road.edges.find(e => e.pts[0].y > 190 && e.pts[0].y < 210)?.wayIds[0]);
+    check(street && Math.abs(street.prof.width - (13 + 3 + 2)) < 0.01, `street width ${street?.prof.width} (13 travel + 2 x 1.5 cycle + 2 parking)`);
+    check(out.meshes.some(m => m.group === 'bus_lane'), 'bus lane overlay');
+    check(out.meshes.filter(m => m.group === 'cycleway').length >= 2, 'cycle lane and track bands');
+  }
+
+  if (terrain) {
+    // Grades along road edges and road vertices buried under the conformed ground.
+    let maxGrade = 0, buried = 0, checked = 0;
+    for (const e of net.road.edges) for (let k = 0; k < e.pts.length - 1; k++) {
+      const a = e.pts[k], b = e.pts[k + 1], L = Math.hypot(b.x - a.x, b.y - a.y);
+      if (L > 2) maxGrade = Math.max(maxGrade, Math.abs(b.h - a.h) / L);
+    }
+    const gm = out.meshes.find(m => m.group === 'ground');
+    const g = groundSampler(gm, c.half);
+    for (const m of out.meshes) {
+      if (m.group !== 'road' && m.group !== 'junction' && m.group !== 'parking') continue;
+      const P = m.positions, I = m.indices;
+      const seen = new Set();
+      for (let t = 0; t < I.length; t += 3) {
+        // Driving surface only (skirt walls reach below the ground on purpose).
+        const [a, b, d] = [I[t] * 3, I[t + 1] * 3, I[t + 2] * 3];
+        const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+        const vx = P[d] - P[a], vy = P[d + 1] - P[a + 1], vz = P[d + 2] - P[a + 2];
+        const ny = uz * vx - ux * vz, nl = Math.hypot(uy * vz - uz * vy, ny, ux * vy - uy * vx);
+        if (!(nl > 0) || ny < 0.7 * nl) continue;
+        for (const v of [a, b, d]) {
+          if (seen.has(v)) continue;
+          seen.add(v);
+          const x = P[v], h = P[v + 1], y = -P[v + 2];
+          if (Math.abs(x) > c.half - 5 || Math.abs(y) > c.half - 5) continue;
+          checked++;
+          if (g(x, y) > h + 0.005) buried++;     // ground pokes through the driving surface
+        }
+      }
+    }
+    console.log(`  terrain: origin ${terrain.originElevation.toFixed(1)} m, max road grade ${(maxGrade * 100).toFixed(1)} %, road vertices below ground ${buried}/${checked}`);
+    check(buried / Math.max(checked, 1) < 0.005, 'road surface buried by ground');
+  }
+
+  if (c.traffic) trafficChecks(c, out);
+  if (c.name.startsWith('synthetic')) landscapeChecks(c, out, net);
+  if (c.name.startsWith('monaco')) seaChecks(c, out, net);
+
+  if (c.bundle) {
+    // Bundle round trip: same OSM text and terrain grid must give the identical mesh.
+    const raw = gunzipSync(readFileSync(fx('monaco.osm.gz'))).toString('utf8');
+    const blob = await makeBundle({ raw, rawType: 'osm', origin: { lat: c.lat, lon: c.lon }, half: c.half, settings: {}, terrain });
+    const back = await readInput(await blob.arrayBuffer());
+    check(back.kind === 'bundle' && back.terrain.n === terrain.n, 'bundle kind / grid size');
+    const net2 = buildNetwork(parseOSMText(back.doc.osm.text), opts, back.terrain);
+    const out2 = generate(net2, opts);
+    const sum = o => o.meshes.reduce((a, m) => a + m.positions.reduce((x, v) => x + v, 0), 0);
+    check(out2.stats.triangles === out.stats.triangles && Math.abs(sum(out2) - sum(out)) < 1e-3, 'bundle rebuild differs');
+    console.log(`  bundle: ${(blob.size / 1048576).toFixed(2)} MB, rebuild identical: ${out2.stats.triangles === out.stats.triangles}`);
+  }
+}
+
+// Land cover, trees, barriers and furniture on the synthetic set, and free-roam collisions.
+function landscapeChecks(c, out, net) {
+  const s = out.stats;
+  console.log(`  landscape: ${s.landcover} areas, ${s.trees} trees, ${s.shrubs} shrubs, ${s.barriers} barriers, ${s.furniture} furniture`);
+  check(s.landcover === 7 && s.barriers === 4 && s.furniture === 13, 'landscape counts');   // 6 areas + the sea
+  check(s.trees > 100 && s.trees < 400, `tree count ${s.trees}`);
+  const area = g => out.meshes.filter(m => m.group === g && m.material !== 'sea').reduce((acc, m) => {
+    const P = m.positions, I = m.indices;
+    for (let t = 0; t < I.length; t += 3) {
+      const [a, b, d] = [I[t] * 3, I[t + 1] * 3, I[t + 2] * 3];
+      acc += Math.abs((P[b] - P[a]) * (P[d + 2] - P[a + 2]) - (P[b + 2] - P[a + 2]) * (P[d] - P[a])) / 2;
+    }
+    return acc;
+  }, 0);
+  check(Math.abs(area('water') - 750) < 5, `pond area ${area('water').toFixed(1)} m² (750)`);
+  check(Math.abs(area('parking_lot') - 2000) < 10, `parking lot area ${area('parking_lot').toFixed(1)} m² (2000)`);
+  // Scattered trees keep out of water, the playground and buildings.
+  const pts = out.objects.points;
+  let bad = 0;
+  for (let i = 0; i < pts.length; i += 3) {
+    const x = pts[i], y = pts[i + 1];
+    if ((x > -205 && x < -180 && y > 98 && y < 128) || (x > -262 && x < -238 && y > 40 && y < 62)) bad++;
+    if (net.footprints.some(f => pointInRing({ x, y }, f.outer))) bad++;
+  }
+  check(bad === 0, `${bad} objects in water, playground or buildings`);
+  // On terrain, land cover lies on the ground (a few centimetres above it).
+  if (net.terrain) {
+    const g = out.meshes.find(m => m.group === 'ground');
+    const ground = groundSampler(g, c.half);
+    let n = 0, off = 0;
+    // The sea is a flat surface at sea level, not draped (checked on Monaco).
+    for (const m of out.meshes) if (m.group === 'landcover' || (m.group === 'water' && m.material !== 'sea')) for (let i = 0; i < m.positions.length; i += 3) {
+      const dh = m.positions[i + 1] - ground(m.positions[i], -m.positions[i + 2]);
+      n++; if (dh < 0.005 || dh > 0.08) off++;
+    }
+    check(off / n < 0.01, `land cover off the ground: ${off}/${n}`);
+  }
+  // Land use: four areas; generic buildings take the land use style.
+  check(s.landuse === 4, `land use areas ${s.landuse}`);
+  const bl = out.features.filter(f => f.kind === 'building' && (f.landuse === 'industrial' || (f.landuse === 'commercial' && !f.tags['building:part'])));
+  check(bl.some(f => f.cls === 'industrial' && f.tags.building === 'yes'), 'generic building in industrial land use');
+  check(bl.some(f => f.cls === 'commercial' && f.tags.building === 'yes') && bl.some(f => f.cls === 'house'), 'land use style only for generic buildings');
+  // Traffic signs: every source, and plates facing the traffic they are for.
+  const signs = {};
+  for (const f of out.features) if (f.kind === 'traffic_sign') signs[f.cls] = (signs[f.cls] ?? 0) + 1;
+  console.log(`  signs: ${s.signs} plates ${JSON.stringify(signs)}`);
+  for (const k of ['stop', 'give_way', 'speed', 'no_entry', 'crossing', 'warning', 'city_limit']) check(signs[k] > 0, `sign type ${k}`);
+  const plates = key => {
+    const tris = [];
+    for (const m of out.meshes) {
+      if (m.material !== key) continue;
+      const P = m.positions, I = m.indices;
+      for (let t = 0; t < I.length; t += 3) {
+        const [a, b, d] = [I[t] * 3, I[t + 1] * 3, I[t + 2] * 3];
+        const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[d] - P[a], vy = P[d + 1] - P[a + 1], vz = P[d + 2] - P[a + 2];
+        tris.push({ x: (P[a] + P[b] + P[d]) / 3, y: -(P[a + 2] + P[b + 2] + P[d + 2]) / 3, h: (P[a + 1] + P[b + 1] + P[d + 1]) / 3, nx: uy * vz - uz * vy, ny: -(ux * vy - uy * vx), nh: uz * vx - ux * vz });
+      }
+    }
+    const groups = [];
+    for (const t of tris) {
+      const g = groups.find(q => Math.hypot(q.x - t.x, q.y - t.y) < 1.5);
+      if (g) { g.nx += t.nx; g.ny += t.ny; g.nh += t.nh; } else groups.push({ ...t });
+    }
+    return groups;
+  };
+  // Stop sign for northbound traffic on the tertiary at x = 160: right-hand side, facing south.
+  const stop = plates('sign_stop');
+  check(stop.length === 1 && stop[0].x > 162 && stop[0].ny < 0 && Math.abs(stop[0].nh) < 1e-6, `stop sign ${JSON.stringify(stop)}`);
+  // Mapped forward-only 70 on the same way, also on the east side facing south.
+  const s70 = plates('sign_speed_70');
+  check(s70.length === 1 && s70[0].x > 162 && s70[0].ny < 0, `speed 70 sign ${JSON.stringify(s70)}`);
+  // 30 on the residential arm north of the signalised junction: both directions, each on its right.
+  const s30 = plates('sign_speed_30');
+  check(s30.length === 2 && s30.every(q => (q.x > 0) === (q.ny < 0)), `speed 30 signs ${JSON.stringify(s30)}`);
+  const gm = out.meshes.find(m => m.group === 'ground');
+  const g0 = net.terrain ? groundSampler(gm, c.half) : () => 0;
+  check(stop.every(q => q.h - g0(q.x, q.y) > 1.8 && q.h - g0(q.x, q.y) < 3.2), `plate height ${stop.map(q => (q.h - g0(q.x, q.y)).toFixed(2))}`);
+
+  // Gritty detail: road text, manholes, potholes, chevrons, rooftop equipment, shop signs.
+  console.log(`  detail: ${s.stencils} stencils, ${s.manholes} manholes, ${s.potholes} potholes, ${s.expansionJoints} joints, ${s.islandChevrons} chevrons, ${s.rooftopUnits} rooftop items, ${s.doors} doors, ${s.neonSigns} shop signs`);
+  check(s.stencils >= 3 && s.manholes > 10 && s.islandChevrons === 2 && s.expansionJoints >= 2 && s.rooftopUnits > 5 && s.doors >= 1, 'road and rooftop detail');
+  const words = out.features.filter(f => f.kind === 'shop_sign').map(f => f.word).sort();
+  check(JSON.stringify(words) === JSON.stringify(['24/7', 'BAR', 'HOTEL', 'PIZZA']), `shop signs ${words}`);
+  check(out.meshes.some(m => m.material === 'road_residential') && out.meshes.some(m => m.material === 'sidewalk_residential'), 'district materials');
+  check(out.meshes.some(m => m.group === 'curb_shadow'), 'curb shadows');
+
+  // Districts: municipality relation, a quarter polygon (with a node of the same name) and
+  // two suburb nodes as Voronoi cells inside the municipality.
+  const D = out.districts;
+  const chainAt = (x, y) => districtChain(D, districtIdAt(D, x, y)).join(' > ');
+  console.log(`  districts: ${D.mode}, ${D.regions.map(r => `${r.name} (${r.kind})`).join(', ')}`);
+  check(D.mode === 'mixed' && D.regions.filter(r => r.name === 'Altstadt').length === 1, 'district regions');
+  check(chainAt(200, 130) === 'Altstadt > Synthburg' && chainAt(0, 200) === 'Nordheim > Synthburg' && chainAt(-100, -200) === 'Suedfeld > Synthburg',
+    `district lookup ${chainAt(200, 130)} | ${chainAt(0, 200)} | ${chainAt(-100, -200)}`);
+  check(D.lines.length >= 3 && D.regions.every(r => r.label && Number.isFinite(r.label.h)), 'district borders and labels');
+  // Paved built-up ground around the dense quarter, none in the forest corner.
+  const urban = out.meshes.filter(m => m.material === 'lu_urban');
+  const inMesh = (ms, x, y) => ms.some(m => {
+    const P = m.positions, I = m.indices;
+    for (let t = 0; t < I.length; t += 3) {
+      const a = I[t] * 3, b = I[t + 1] * 3, d = I[t + 2] * 3;
+      const ax = P[a], ay = -P[a + 2], bx = P[b], by = -P[b + 2], cx = P[d], cy = -P[d + 2];
+      const s1 = (bx - ax) * (y - ay) - (by - ay) * (x - ax), s2 = (cx - bx) * (y - by) - (cy - by) * (x - bx), s3 = (ax - cx) * (y - cy) - (ay - cy) * (x - cx);
+      if ((s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0)) return true;
+    }
+    return false;
+  });
+  console.log(`  urban ground: ${s.urbanAreas} areas, ${s.urbanArea} m²`);
+  check(s.urbanArea > 5000 && inMesh(urban, 200, 120) && !inMesh(urban, -250, 260), 'paved built-up ground');
+  check(out.meshes.filter(m => m.material.startsWith('lu_')).every(m => m.group === 'landuse_paved'), 'land use is paved');
+
+  // Sea in the south-west corner: triangle of 80 x 80 m minus a 10 x 10 m island.
+  const seaM = out.meshes.filter(m => m.material === 'sea');
+  const seaF = out.features.filter(f => f.kind === 'landcover' && f.cls === 'sea');
+  console.log(`  sea: ${seaF.map(f => f.area).join(', ')} m²`);
+  check(seaF.length === 1 && Math.abs(seaF[0].area - 3100) < 60, `sea area ${seaF.map(f => f.area)}`);
+  check(inMesh(seaM, -285, -251) && !inMesh(seaM, -284, -287) && !inMesh(seaM, -236, -243), 'sea / island / land');
+
+  // Free-roam collision grid: pond and tree trunks block, roads and the playground do not.
+  const W = new WorldGrid(out.meshes, c.half, out.objects);
+  const at = (x, y) => W.height(x, y, 0, 50);
+  check(W.blocked(-192.5, 113, at(-192.5, 113)), 'pond not blocked');
+  if (!net.terrain) check(W.blocked(-292, -260, at(-292, -260)), 'sea not blocked');
+  check(W.blocked(pts[0], pts[1], at(pts[0], pts[1])), 'tree trunk not blocked');
+  check(!W.blocked(0, -60, at(0, -60)) && !W.blocked(-250, 51, at(-250, 51)), 'road or playground blocked');
+}
+
+// Sea from the coastline (Monaco): south-east corner water, north-west land; on terrain the
+// surface lies at sea level and the seabed below it.
+function seaChecks(c, out, net) {
+  const sea = out.meshes.filter(m => m.material === 'sea');
+  const tris = (x, y) => sea.some(m => {
+    const P = m.positions, I = m.indices;
+    for (let t = 0; t < I.length; t += 3) {
+      const a = I[t] * 3, b = I[t + 1] * 3, d = I[t + 2] * 3;
+      const s1 = (P[b] - P[a]) * (-y - P[a + 2]) - (P[b + 2] - P[a + 2]) * (x - P[a]);
+      const s2 = (P[d] - P[b]) * (-y - P[b + 2]) - (P[d + 2] - P[b + 2]) * (x - P[b]);
+      const s3 = (P[a] - P[d]) * (-y - P[d + 2]) - (P[a + 2] - P[d + 2]) * (x - P[d]);
+      if ((s1 > 0 && s2 > 0 && s3 > 0) || (s1 < 0 && s2 < 0 && s3 < 0)) return true;
+    }
+    return false;
+  });
+  const area = out.features.filter(f => f.cls === 'sea').reduce((a, f) => a + f.area, 0);
+  const frac = area / (4 * c.half * c.half);
+  let msg = `  sea: ${(area / 1e6).toFixed(3)} km² (${(frac * 100).toFixed(0)} % of the extent)`;
+  // Test points off grid lines and cell diagonals (the test excludes triangle edges).
+  const sx = c.half * 0.9 + 1.37, sy = -c.half * 0.86 - 0.71;
+  check(frac > 0.15 && frac < 0.5 && tris(sx, sy) && !tris(-sx, -sy), `sea extent ${frac.toFixed(2)} ${tris(sx, sy)} ${tris(-sx, -sy)}`);
+  if (net.terrain) {
+    const lvl = -net.terrain.originElevation;
+    let off = 0, n = 0;
+    for (const m of sea) for (let i = 1; i < m.positions.length; i += 3) { n++; if (Math.abs(m.positions[i] - lvl) > 0.01) off++; }
+    const gm = out.meshes.find(m => m.group === 'ground'), g = groundSampler(gm, c.half);
+    const x = c.half * 0.9, y = -c.half * 0.9;
+    msg += `, surface at ${lvl.toFixed(1)} m, seabed ${(g(x, y) - lvl).toFixed(1)} m below it`;
+    check(off === 0 && g(x, y) < lvl - 0.5, `sea level ${off}/${n} off, seabed ${g(x, y).toFixed(1)}`);
+  }
+  console.log(msg);
+}
+
+// Traffic: graph sanity, then a simulation run with physical and rule checks.
+function trafficChecks(c, out) {
+  const T = out.traffic;
+  const kinds = {};
+  for (const cw of T.crosswalks) kinds[cw.kind] = (kinds[cw.kind] ?? 0) + 1;
+  console.log(`  traffic graph: ${JSON.stringify(T.stats)} crosswalks ${JSON.stringify(kinds)}`);
+  check(T.stats.lanes > 0 && T.stats.connectors > 0 && T.ped.links.length > 0, 'traffic graph empty');
+  for (const P of T.paths) {
+    if (P.kind === 'conn') check(T.paths[P.src]?.kind === 'lane' && T.paths[P.dst]?.kind === 'lane', `connector ${P.id} endpoints`);
+    for (const cf of P.conflicts) check(T.paths[cf.p].conflicts.some(x => x.p === P.id), `conflict ${P.id}-${cf.p} not mirrored`);
+    check(P.pts.every(Number.isFinite) && P.len > 0, `path ${P.id} geometry`);
+  }
+  for (const cw of T.crosswalks) for (const e of cw.paths) check(T.paths[e.p], `crosswalk ${cw.id} path ref`);
+  if (c.name === 'synthetic') {
+    check(T.ctrls.some(x => x.kind === 'junction') && T.ctrls.some(x => x.kind === 'mid'), 'junction and mid-block signal controllers');
+    for (const k of ['signal', 'zebra', 'plain_arm', 'jay']) check(kinds[k] > 0, `crosswalk kind ${k}`);
+  }
+  const t0 = performance.now();
+  const sim = new TrafficSim(structuredClone(T), { seed: 2, vehicleDensity: c.traffic.density, pedDensity: 1 });
+  const obb = v => ({ x: v.x, y: v.y, h: v.h, c: Math.cos(v.yaw), s: Math.sin(v.yaw), hl: v.L / 2 - 0.15, hw: v.W / 2 - 0.1 });
+  const separated = (a, b) => {
+    if (Math.abs(a.h - b.h) > 2.5) return true;
+    for (const [ax, ay] of [[a.c, a.s], [-a.s, a.c], [b.c, b.s], [-b.s, b.c]]) {
+      const ra = a.hl * Math.abs(a.c * ax + a.s * ay) + a.hw * Math.abs(-a.s * ax + a.c * ay);
+      const rb = b.hl * Math.abs(b.c * ax + b.s * ay) + b.hw * Math.abs(-b.s * ax + b.c * ay);
+      if (Math.abs((b.x - a.x) * ax + (b.y - a.y) * ay) > ra + rb) return true;
+    }
+    return false;
+  };
+  const pairs = new Set();
+  let maxVeh = 0, movingSum = 0, samples = 0;
+  for (let i = 0; i < c.traffic.seconds / DT; i++) {
+    sim.tick();
+    if (i % 3) continue;
+    const grid = new Map();
+    for (const v of sim.vehicles) {
+      const k = Math.floor(v.x / 15) * 100003 + Math.floor(v.y / 15);
+      if (!grid.has(k)) grid.set(k, []);
+      grid.get(k).push(v);
+    }
+    for (const v of sim.vehicles) {
+      const a = obb(v), gx = Math.floor(v.x / 15), gy = Math.floor(v.y / 15);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const u of grid.get((gx + dx) * 100003 + gy + dy) ?? []) {
+        if (u.id <= v.id || Math.hypot(u.x - v.x, u.y - v.y) > 14) continue;
+        if (!separated(a, obb(u))) pairs.add(`${v.id}:${u.id}`);
+      }
+    }
+    maxVeh = Math.max(maxVeh, sim.vehicles.length);
+    movingSum += sim.vehicles.filter(v => v.v > 0.5).length / Math.max(1, sim.vehicles.length);
+    samples++;
+  }
+  const s = sim.stats();
+  console.log(`  traffic sim ${c.traffic.seconds} s in ${(performance.now() - t0).toFixed(0)} ms: max ${maxVeh} vehicles, ${s.peds} pedestrians, ` +
+    `exited ${s.exited}, parked ${s.parked}, mean moving share ${(movingSum / samples * 100).toFixed(0)} %, overlapping pairs ${pairs.size}, ` +
+    `red-light entries ${s.redEntries}, pedestrian crossings ${s.pedCrossings} (on red ${s.pedRedStarts}), gridlock breaks ${s.forced}`);
+  check(s.redEntries === 0, 'vehicles entered on red');
+  check(s.pedRedStarts === 0, 'pedestrians started crossing on red');
+  check(pairs.size <= c.traffic.maxOverlaps, `vehicle overlaps ${pairs.size} > ${c.traffic.maxOverlaps}`);
+  check(s.exited + s.parked > 20 && s.pedCrossings > 20, 'traffic throughput');
+  check(movingSum / samples > 0.5, 'too many vehicles standing (gridlock)');
+  check(sim.vehicles.every(v => v.wait < 150), 'vehicle stuck for more than 150 s');
+  // Deterministic for a seed.
+  const runA = new TrafficSim(structuredClone(T), { seed: 5, warmup: 5 }), runB = new TrafficSim(structuredClone(T), { seed: 5, warmup: 5 });
+  for (let i = 0; i < 200; i++) { runA.tick(); runB.tick(); }
+  check(JSON.stringify(runA.stats()) === JSON.stringify(runB.stats()) && runA.vehicles.every((v, i) => v.x === runB.vehicles[i]?.x), 'simulation not deterministic');
+  const csv = runA.trajectoriesCSV().trim().split('\n');
+  check(csv[0] === 't,id,type,x,y,z,yaw,pitch,speed,length,width,height' && csv.length > 100, 'trajectory CSV');
+}
+
+// Sun: Munich at the June solstice (noon elevation 65.3 deg, due south, sunrise near 04:00
+// solar time), the southern hemisphere (noon sun due north) and polar day.
+{
+  const d = dayOfYear('2026-06-21'), m = sunPosition(48.14, 12, d), am = sunPosition(48.14, 6, d), s = sunPosition(-33.9, 12, d), t = sunTimes(48.14, d);
+  console.log(`\n[sun] Munich noon ${m.elevation.toFixed(1)} deg az ${m.azimuth.toFixed(0)}, 06:00 az ${am.azimuth.toFixed(0)}, sunrise ${t.rise.toFixed(2)} h`);
+  check(Math.abs(m.elevation - 65.3) < 0.3 && Math.abs(m.azimuth - 180) < 0.5 && am.azimuth > 60 && am.azimuth < 90, 'sun position');
+  check(Math.abs(s.azimuth % 360) < 0.5 && Math.abs(t.rise - 3.97) < 0.1 && sunTimes(78, d) === null, 'sun south / polar');
+  check(presetHour('dusk', 48.14, d) > 19 && presetHour('dawn', 48.14, d) < 5, 'preset hours');
+}
+console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
+process.exit(failed ? 1 : 0);

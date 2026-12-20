@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OSM mesh generator</title>
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+</script>
+</head>
+<body>
+<aside id="panel">
+  <header>
+    <h1>OSM mesh generator</h1>
+    <p>Procedural roads and sidewalks from OpenStreetMap</p>
+  </header>
+
+  <form id="search-form" autocomplete="off">
+    <input id="q" type="search" placeholder="Search a place, or enter lat, lon" aria-label="Location search">
+    <button type="submit">Search</button>
+  </form>
+  <ul id="results" hidden></ul>
+
+  <div class="grid2">
+    <label>Latitude <input id="lat" type="number" step="any" value="43.7384"></label>
+    <label>Longitude <input id="lon" type="number" step="any" value="7.4246"></label>
+  </div>
+  <label>Extent (half side of the square)
+    <select id="half">
+      <option value="100">100 m (200 × 200 m)</option>
+      <option value="200">200 m (400 × 400 m)</option>
+      <option value="300" selected>300 m (600 × 600 m)</option>
+      <option value="500">500 m (1 × 1 km)</option>
+      <option value="750">750 m (1.5 × 1.5 km)</option>
+      <option value="1000">1000 m (2 × 2 km)</option>
+      <option value="1500">1500 m (3 × 3 km)</option>
+    </select>
+  </label>
+  <div class="buttons">
+    <button id="btn-generate" class="primary">Fetch &amp; generate</button>
+  </div>
+  <div class="buttons">
+    <label class="button file">Load file<input id="file" type="file" accept=".osm,.xml,.json,.gz,application/json,application/gzip,text/xml"></label>
+    <button id="btn-save-osm" disabled title="OSM data, terrain and settings in one file">Save bundle</button>
+  </div>
+  <div id="status" role="status"></div>
+
+  <details open>
+    <summary>Generation</summary>
+    <div class="opts">
+      <label class="check"><input type="checkbox" id="inferSidewalks" checked> Infer untagged sidewalks</label>
+      <label class="check sub"><input type="checkbox" id="builtUpOnly" checked> only in built-up areas</label>
+      <div class="grid2">
+        <label>Sidewalk width (m) <input id="sidewalkWidth" type="number" step="0.1" min="0.5" max="6" value="2.0"></label>
+        <label>Curb height (m) <input id="curbHeight" type="number" step="0.01" min="0" max="0.4" value="0.15"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="markings" checked> Lane markings</label>
+      <label class="check"><input type="checkbox" id="controls" checked> Stop lines and turn arrows</label>
+      <label class="check"><input type="checkbox" id="parking" checked> Parking lanes</label>
+      <label class="check"><input type="checkbox" id="crossings" checked> Pedestrian crossings</label>
+      <label class="check"><input type="checkbox" id="includePaths" checked> Footways, cycleways, paths</label>
+      <label class="check"><input type="checkbox" id="includeAreas" checked> Pedestrian areas</label>
+      <label class="check"><input type="checkbox" id="railways" checked> Railways and trams</label>
+      <label class="check sub"><input type="checkbox" id="railDetail" checked> sleepers</label>
+      <label class="check"><input type="checkbox" id="buildings" checked> Buildings</label>
+      <label class="check"><input type="checkbox" id="landuse" checked> Land use (residential, commercial, industrial, ...)</label>
+      <label class="check"><input type="checkbox" id="landcover" checked> Land cover (parks, woods, water, parking)</label>
+      <label class="check"><input type="checkbox" id="trees" checked> Trees and hedges</label>
+      <label class="check"><input type="checkbox" id="furniture" checked> Fences, walls and street furniture</label>
+      <label class="check"><input type="checkbox" id="signs" checked> Traffic signs</label>
+      <label class="check"><input type="checkbox" id="decals" checked> Wear and detail (curb shadows, manholes, potholes, road text, rooftops, doors)</label>
+      <label class="check"><input type="checkbox" id="shopSigns" checked> Neon shop signs</label>
+      <label class="check"><input type="checkbox" id="urbanGround" checked> Paved ground in built-up areas</label>
+      <label class="check"><input type="checkbox" id="districts" checked> Districts (boundaries and place names)</label>
+      <label class="check"><input type="checkbox" id="elevateBridges" checked> Elevate bridges (with ramps)</label>
+      <label class="check sub"><input type="checkbox" id="bridgeStructures" checked> decks, parapets and piers</label>
+      <label class="check"><input type="checkbox" id="includeTunnels"> Include tunnels</label>
+      <label class="check"><input type="checkbox" id="terrain" checked> Terrain (AWS Terrain Tiles)</label>
+      <label class="check"><input type="checkbox" id="ground" checked> Ground surface</label>
+      <div class="grid2">
+        <label>Marking style
+          <select id="markingStyle"><option value="auto">Auto (by country)</option><option value="eu">Europe (white)</option><option value="us">North America (yellow)</option></select>
+        </label>
+        <label>Driving side
+          <select id="drivingSide"><option value="auto">Auto (by country)</option><option value="right">Right</option><option value="left">Left</option></select>
+        </label>
+      </div>
+      <label>Overpass endpoint (optional)
+        <input id="endpoint" type="url" placeholder="https://overpass-api.de/api/interpreter">
+      </label>
+    </div>
+  </details>
+
+  <details open>
+    <summary>View</summary>
+    <div class="opts">
+      <div class="grid2">
+        <label>Colours
+          <select id="colorMode"><option value="realistic">Realistic</option><option value="semantic">Semantic classes</option></select>
+        </label>
+        <label class="check"><input type="checkbox" id="retro"> Retro pixel style</label>
+        <div class="stack-checks">
+          <label class="check"><input type="checkbox" id="wireframe"> Wireframe</label>
+          <label class="check"><input type="checkbox" id="shadows"> Shadows</label>
+        </div>
+      </div>
+      <div class="clock">
+        <label class="range-label">Time of day (solar) <output id="clockOut">13:00</output>
+          <input type="range" id="hour" min="0" max="24" step="0.01" value="13">
+        </label>
+        <div class="buttons" id="presets">
+          <button type="button" data-preset="dawn">Dawn</button><button type="button" data-preset="day">Day</button>
+          <button type="button" data-preset="dusk">Dusk</button><button type="button" data-preset="night">Night</button>
+        </div>
+        <div class="grid2">
+          <label>Date <input type="date" id="date"></label>
+          <label>Clock runs
+            <select id="timeRate"><option value="0" selected>stopped</option><option value="0.000277778">real time</option><option value="0.0166667">1 min / s</option><option value="0.166667">10 min / s</option><option value="1">1 h / s</option></select>
+          </label>
+        </div>
+        <label class="range-label">Rain <output id="rainOut">off</output>
+          <input type="range" id="rain" min="0" max="1" step="0.01" value="0">
+        </label>
+        <label class="range-label">Fog <output id="fogOut">off</output>
+          <input type="range" id="fog" min="0" max="1" step="0.01" value="0">
+        </label>
+        <label class="range-label">Puddles <output id="puddleOut">none</output>
+          <input type="range" id="puddles" min="0" max="0.4" step="0.005" value="0">
+        </label>
+        <label class="check"><input type="checkbox" id="showDistricts"> District limits and names</label>
+      </div>
+      <div id="layers"></div>
+    </div>
+  </details>
+
+  <details open>
+    <summary>Traffic</summary>
+    <div class="opts">
+      <div class="grid2">
+        <div class="stack-checks">
+          <label class="check"><input type="checkbox" id="tVehicles" checked> Vehicles</label>
+          <label class="check"><input type="checkbox" id="tPeds" checked> Pedestrians</label>
+          <label class="check sub"><input type="checkbox" id="tJay" checked> jaywalking</label>
+        </div>
+        <label>Speed
+          <select id="tSpeed"><option value="0">Paused</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+        </label>
+      </div>
+      <div class="grid2">
+        <label>Vehicle density <input id="tVehDens" type="range" min="0" max="3" step="0.1" value="1"></label>
+        <label>Pedestrian density <input id="tPedDens" type="range" min="0" max="3" step="0.1" value="1"></label>
+      </div>
+      <div class="grid2">
+        <label>Seed <input id="tSeed" type="number" min="1" step="1" value="1"></label>
+        <div class="buttons"><button id="tRestart" disabled>Restart</button></div>
+      </div>
+      <div class="buttons">
+        <button id="tCsv" disabled title="Agent states at 10 Hz in the local frame, last ~10 minutes">Trajectories CSV</button>
+        <button id="btn-play" disabled title="Walk and drive in this area, top-down (opens a new tab)">Free roam ↗</button>
+      </div>
+      <div id="tStats" class="note"></div>
+    </div>
+  </details>
+
+  <details open>
+    <summary>Export</summary>
+    <div class="buttons wrap">
+      <button id="btn-glb" disabled>GLB</button>
+      <button id="btn-glb-sem" disabled>GLB (semantic colours)</button>
+      <button id="btn-glb-inst" disabled title="One node per OSM feature, for instance masks">GLB (per feature)</button>
+      <button id="btn-obj" disabled>OBJ</button>
+      <button id="btn-json" disabled>Network JSON</button>
+      <button id="btn-png" disabled>Screenshot</button>
+    </div>
+    <p class="note">Visible layers only. Units: metres. Axes: X east, Y up, Z south; origin at the search point.</p>
+  </details>
+
+  <details>
+    <summary>Statistics</summary>
+    <dl id="stats"></dl>
+  </details>
+
+  <footer>
+    Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, ODbL.
+    Search by Nominatim. Data via Overpass API.
+    Elevation: <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a>
+    (<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">sources</a>).
+  </footer>
+</aside>
+
+<main id="view">
+  <div id="empty">
+    <strong>Search a place to start.</strong>
+    Left drag pans, right drag rotates, wheel zooms. Click a surface to inspect its OSM source, or a vehicle or pedestrian to follow its state.
+  </div>
+  <div id="inspector" hidden></div>
+  <div id="hud"><span id="compass" title="North">N</span><span id="cursor"></span></div>
+</main>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

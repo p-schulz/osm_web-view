@@ -1,0 +1,186 @@
+// Player controller for free roam: walking with tank controls, taking over traffic
+// vehicles, arcade driving with drift, collisions against buildings and vehicles.
+// World frame: x east, y north, h up; yaw = heading angle from east, counter-clockwise.
+
+const FOOT = { walk: 1.7, run: 5.0, back: 1.1, turn: 3.4, radius: 0.32 };
+export const CAR_SPECS = {
+  car:   { vmax: 38, acc: 5.0, brake: 10, rev: 7, wheelbase: 2.7, steer: 0.62, grip: 9 },
+  van:   { vmax: 32, acc: 3.8, brake: 9, rev: 6, wheelbase: 3.2, steer: 0.58, grip: 8 },
+  bus:   { vmax: 22, acc: 1.6, brake: 6, rev: 3, wheelbase: 6.5, steer: 0.62, grip: 7 },
+  truck: { vmax: 24, acc: 1.7, brake: 6, rev: 3, wheelbase: 5.0, steer: 0.58, grip: 7 },
+};
+
+// Separating-axis test of two oriented rectangles {x, y, yaw, L, W}; returns the minimal
+// push (vector for a) or null.
+export function obbPush(a, b) {
+  const ax = [Math.cos(a.yaw), Math.sin(a.yaw)], ay = [-ax[1], ax[0]];
+  const bx = [Math.cos(b.yaw), Math.sin(b.yaw)], by = [-bx[1], bx[0]];
+  const d = [a.x - b.x, a.y - b.y];
+  let best = Infinity, axis = null;
+  for (const n of [ax, ay, bx, by]) {
+    const ra = (a.L / 2) * Math.abs(ax[0] * n[0] + ax[1] * n[1]) + (a.W / 2) * Math.abs(ay[0] * n[0] + ay[1] * n[1]);
+    const rb = (b.L / 2) * Math.abs(bx[0] * n[0] + bx[1] * n[1]) + (b.W / 2) * Math.abs(by[0] * n[0] + by[1] * n[1]);
+    const dist = d[0] * n[0] + d[1] * n[1];
+    const over = ra + rb - Math.abs(dist);
+    if (over <= 0) return null;
+    if (over < best) { best = over; axis = dist >= 0 ? n : [-n[0], -n[1]]; }
+  }
+  return { x: axis[0] * best, y: axis[1] * best, nx: axis[0], ny: axis[1] };
+}
+
+export class Player {
+  constructor(world, x, y, yaw = 0) {
+    this.world = world;
+    this.mode = 'foot';
+    this.x = x; this.y = y; this.yaw = yaw;
+    this.h = this.surface(x, y, 0, 50);
+    this.v = 0;                 // forward speed on foot
+    this.car = null;            // the vehicle object while driving
+    this.vx = 0; this.vy = 0;   // world velocity while driving
+    this.steer = 0;
+    this.bump = 0;              // seconds since the last collision (HUD flash)
+    this.wet = 0;               // road wetness 0..1: less grip and longer braking
+    // Rendered walker (same fields as simulated pedestrians).
+    this.ped = { id: -1, size: 1.02, gait: 0, state: 1, shirt: 0, shirtHex: 0xff7a1a, scale: 1, x, y, h: this.h, px: x, py: y, ph: this.h, yaw, pyaw: yaw };
+  }
+
+  surface(x, y, ref, climb = 1.2) {
+    const h = this.world.height(x, y, ref, climb);
+    return Number.isNaN(h) ? ref : h;
+  }
+
+  get speed() { return this.mode === 'car' ? Math.hypot(this.vx, this.vy) : Math.abs(this.v); }
+  get forwardSpeed() { return this.mode === 'car' ? this.vx * Math.cos(this.yaw) + this.vy * Math.sin(this.yaw) : this.v; }
+
+  // Obstacles for the traffic simulation and for peds/vehicles avoidance.
+  obstacle() {
+    if (this.mode === 'car') return { x: this.x, y: this.y, h: this.h, yaw: this.yaw, L: this.car.L, W: this.car.W, v: this.speed, player: true };
+    return { x: this.x, y: this.y, h: this.h, yaw: this.yaw, L: 0.6, W: 0.6, v: this.speed, player: true };
+  }
+
+  update(dt, keys, others) {
+    this.bump += dt;
+    if (this.mode === 'foot') this.walk(dt, keys, others);
+    else this.drive(dt, keys, others);
+  }
+
+  walk(dt, keys, others) {
+    const turn = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
+    this.yaw += turn * FOOT.turn * dt;
+    const target = keys.up ? (keys.run ? FOOT.run : FOOT.walk) : keys.down ? -FOOT.back : 0;
+    this.v += Math.sign(target - this.v) * Math.min(Math.abs(target - this.v), 12 * dt);
+    const dx = Math.cos(this.yaw) * this.v * dt, dy = Math.sin(this.yaw) * this.v * dt;
+    // Slide along building walls: try the full step, then each axis.
+    const ok = (x, y) => !this.world.blocked(x, y, this.h) && Math.abs(this.surface(x, y, this.h, 1.0) - this.h) < 1.0;
+    if (ok(this.x + dx, this.y + dy)) { this.x += dx; this.y += dy; }
+    else if (ok(this.x + dx, this.y)) this.x += dx;
+    else if (ok(this.x, this.y + dy)) this.y += dy;
+    else this.v = 0;
+    // Vehicles push the walker out of the way.
+    const me = { x: this.x, y: this.y, yaw: this.yaw, L: FOOT.radius * 2, W: FOOT.radius * 2 };
+    for (const o of others) {
+      if (Math.abs(o.x - this.x) > 12 || Math.abs(o.y - this.y) > 12) continue;
+      const p = obbPush(me, o);
+      if (p && !this.world.blocked(this.x + p.x, this.y + p.y, this.h)) { this.x += p.x; this.y += p.y; me.x = this.x; me.y = this.y; }
+    }
+    this.h = this.surface(this.x, this.y, this.h, 1.0);
+    const P = this.ped;
+    P.x = P.px = this.x; P.y = P.py = this.y; P.h = P.ph = this.h; P.yaw = P.pyaw = this.yaw;
+    P.state = Math.abs(this.v) > 0.05 ? 0 : 1;
+    P.gait += Math.abs(this.v) * dt * 3.6;
+  }
+
+  drive(dt, keys, others) {
+    const c = this.car, S = CAR_SPECS[c.type] ?? CAR_SPECS.car;
+    const hx = Math.cos(this.yaw), hy = Math.sin(this.yaw);
+    let fwd = this.vx * hx + this.vy * hy, lat = -this.vx * hy + this.vy * hx;
+    // Throttle, brake and reverse.
+    let acc = 0;
+    const brakeK = 1 - 0.3 * this.wet;
+    if (keys.up) acc = fwd < -0.5 ? S.brake * brakeK : S.acc * (1 - Math.max(0, fwd) / S.vmax);
+    else if (keys.down) acc = fwd > 0.5 ? -S.brake * brakeK : -S.acc * 0.6 * (1 + fwd / S.rev);
+    fwd += acc * dt;
+    fwd -= fwd * (0.02 + (keys.up || keys.down ? 0 : 0.35)) * dt;          // drag and engine braking
+    if (keys.brake) fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), S.brake * 0.55 * dt);
+    if (!keys.up && !keys.down && Math.abs(fwd) < 0.15) fwd = 0;
+    // Steering eases off with speed; the handbrake loosens rear grip (drift).
+    const want = ((keys.left ? 1 : 0) - (keys.right ? 1 : 0)) * S.steer / (1 + Math.abs(fwd) / 14);
+    this.steer += Math.sign(want - this.steer) * Math.min(Math.abs(want - this.steer), 3.2 * dt);
+    const yawRate = (fwd * Math.tan(this.steer)) / S.wheelbase * (keys.brake ? 1.5 : 1);
+    this.yaw += yawRate * dt;
+    lat *= Math.exp(-(keys.brake ? 1.2 : S.grip * (1 - 0.45 * this.wet)) * dt);
+    lat += -yawRate * fwd * dt * (keys.brake ? 0.35 : 0.05 + 0.07 * this.wet);    // a little slide out of the curve
+    const nx = Math.cos(this.yaw), ny = Math.sin(this.yaw);
+    this.vx = fwd * nx - lat * ny;
+    this.vy = fwd * ny + lat * nx;
+    let x = this.x + this.vx * dt, y = this.y + this.vy * dt;
+    // Buildings: test corners and edge midpoints of the body.
+    const hit = (px, py, yaw) => {
+      const cx = Math.cos(yaw), cy = Math.sin(yaw), l = c.L / 2, w = c.W / 2;
+      for (const [a, b] of [[l, w], [l, -w], [-l, w], [-l, -w], [l, 0], [-l, 0], [0, w], [0, -w]]) {
+        if (this.world.blocked(px + a * cx - b * cy, py + a * cy + b * cx, this.h)) return true;
+      }
+      return false;
+    };
+    if (hit(x, y, this.yaw)) {
+      if (!hit(x, this.y, this.yaw)) { y = this.y; this.vy *= -0.2; }
+      else if (!hit(this.x, y, this.yaw)) { x = this.x; this.vx *= -0.2; }
+      else { x = this.x; y = this.y; this.vx *= -0.25; this.vy *= -0.25; }
+      this.bump = 0;
+    }
+    // Vehicles: separate and bounce.
+    const me = { x, y, yaw: this.yaw, L: c.L, W: c.W };
+    for (const o of others) {
+      if (o === c || Math.abs(o.x - x) > 20 || Math.abs(o.y - y) > 20) continue;
+      if (Math.abs((o.h ?? this.h) - this.h) > 2.5) continue;
+      const p = obbPush(me, o);
+      if (!p) continue;
+      if (!hit(x + p.x, y + p.y, this.yaw)) { x += p.x; y += p.y; me.x = x; me.y = y; }
+      const vn = this.vx * p.nx + this.vy * p.ny;
+      if (vn < 0) { this.vx -= 1.3 * vn * p.nx; this.vy -= 1.3 * vn * p.ny; this.vx *= 0.7; this.vy *= 0.7; }
+      this.bump = 0;
+    }
+    this.x = x; this.y = y;
+    // Height and pitch from the axles.
+    const ref = this.h;
+    const hf = this.surface(x + nx * S.wheelbase / 2, y + ny * S.wheelbase / 2, ref, 1.5);
+    const hr = this.surface(x - nx * S.wheelbase / 2, y - ny * S.wheelbase / 2, ref, 1.5);
+    this.h = (hf + hr) / 2;
+    const pitch = Math.atan2(hf - hr, S.wheelbase);
+    c.px = c.x = x; c.py = c.y = y; c.ph = c.h = this.h;
+    c.pyaw = c.yaw = this.yaw; c.ppitch = c.pitch = pitch;
+    c.v = this.speed;
+    c.brake = keys.brake || (keys.down && fwd > 0.5) || (!keys.up && Math.abs(fwd) < 0.2) ? 1 : 0;
+    c.out = 0;
+  }
+
+  enter(car) {
+    this.mode = 'car';
+    this.car = car;
+    this.x = car.x; this.y = car.y; this.h = car.h; this.yaw = car.yaw;
+    this.vx = Math.cos(car.yaw) * (car.v ?? 0); this.vy = Math.sin(car.yaw) * (car.v ?? 0);
+    this.steer = 0;
+  }
+
+  // Step out on the driver's side (left in right-hand traffic) or the other side.
+  exit(leftHand) {
+    const c = this.car;
+    const side = leftHand ? -1 : 1;
+    const nx = -Math.sin(this.yaw), ny = Math.cos(this.yaw);
+    for (const s of [side, -side]) {
+      const d = c.W / 2 + 0.7;
+      const x = this.x + nx * d * s, y = this.y + ny * d * s;
+      if (!this.world.blocked(x, y, this.h)) {
+        this.mode = 'foot';
+        const parked = c;
+        parked.v = 0; parked.brake = 0;
+        this.car = null;
+        this.x = x; this.y = y; this.v = 0; this.vx = this.vy = 0;
+        this.h = this.surface(x, y, this.h, 1.0);
+        Object.assign(this.ped, { x, y, h: this.h, px: x, py: y, ph: this.h, yaw: this.yaw, pyaw: this.yaw, state: 1 });
+        return parked;
+      }
+    }
+    return null;
+  }
+}
