@@ -167,7 +167,7 @@ export const liftOf = (G, z) => (G.flat ? 0.0008 + 0.0024 * z : 0.01 * z);
 
 export function emitLandscape(ms, net, o, feat, G, surface, counts) {
   const osm = net.osm;
-  const out = { points: [], lines: [], lamps: [] };
+  const out = { points: [], lines: [], lamps: [], seats: [] };
   if (!osm) return out;
   const half = net.half;
   const proj = net.proj;
@@ -363,7 +363,7 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
       // Facing the road: unit vector from the object toward the nearest way.
       const toWay = near && near.d > 0.01 ? norm(near.c.x - p.x, near.c.y - p.y) : { x: Math.cos(yaw + Math.PI / 2), y: Math.sin(yaw + Math.PI / 2) };
       const f = feat({ kind: 'furniture', cls: kind, nodeId: id, tags: t });
-      const r = furniture(ms, kind, p, h, yaw, toWay, t, f, o, counts);
+      const r = furniture(ms, kind, p, h, yaw, toWay, t, f, o, counts, out.seats, id);
       if (r > 0) out.points.push(p.x, p.y, r);
       if (kind === 'street_lamp') out.lamps.push(p.x + toWay.x * 1.3, p.y + toWay.y * 1.3, h, parseLength(t.height) ?? 6);
       counts.furniture++;
@@ -381,6 +381,7 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
     }, o, feat, counts);
     out.points.push(...P.points);
     out.lines.push(...P.lines);
+    out.seats.push(...P.seats);
     out.neon = P.neon;
   }
 
@@ -621,7 +622,8 @@ function tree(ms, t, h0) {
 }
 
 // Street furniture; returns the collision radius (0: none).
-function furniture(ms, kind, p, h, yaw, toWay, t, f, o = {}, counts = {}) {
+// Seats ({x, y, h, yaw, kind, sit}) go to `seats` for the pedestrian simulation.
+function furniture(ms, kind, p, h, yaw, toWay, t, f, o = {}, counts = {}, seats = [], id = 0) {
   const box = (group, mat, cx, cy, ux, uy, len, wid, z0, z1) => {
     const vx = -uy, vy = ux;
     const corners = [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([a, b]) => ({ x: cx + ux * a * len / 2 + vx * b * wid / 2, y: cy + uy * a * len / 2 + vy * b * wid / 2 }));
@@ -651,12 +653,22 @@ function furniture(ms, kind, p, h, yaw, toWay, t, f, o = {}, counts = {}) {
     case 'bus_stop': {
       cyl('pole', 'pole_metal', p.x, p.y, 0.05, h - 0.1, h + 2.6, 6);
       box('traffic_sign', 'sign', p.x, p.y, toWay.x, toWay.y, 0.05, 0.5, h + 2.1, h + 2.6);
+      const face = Math.atan2(toWay.y, toWay.x);
       if (t.shelter !== 'no') {
-        // Shelter behind the stop, parallel to the road, open toward it.
+        // Shelter behind the stop, parallel to the road, open toward it, with a bench.
         const bx = p.x - toWay.x * 1.4 + ux * 2.6, by = p.y - toWay.y * 1.4 + uy * 2.6;
         box('furniture', 'shelter_glass', bx - toWay.x * 0.65, by - toWay.y * 0.65, ux, uy, 3.6, 0.06, h, h + 2.3);
         box('furniture', 'shelter_frame', bx, by, ux, uy, 3.8, 1.5, h + 2.3, h + 2.42);
         for (const s of [-1, 1]) box('furniture', 'shelter_glass', bx + ux * s * 1.8, by + uy * s * 1.8, toWay.x, toWay.y, 1.3, 0.06, h, h + 2.3);
+        const sx = bx - toWay.x * 0.33, sy = by - toWay.y * 0.33;
+        box('furniture', 'bench_wood', sx, sy, ux, uy, 2.6, 0.4, h + 0.42, h + 0.47);
+        for (const s of [-1, 1]) box('furniture', 'pole_metal', sx + ux * s * 1.1, sy + uy * s * 1.1, ux, uy, 0.06, 0.38, h - 0.05, h + 0.42);
+        for (const s of [-0.85, 0, 0.85]) seats.push({ x: sx + ux * s - toWay.x * 0.05, y: sy + uy * s - toWay.y * 0.05, h, yaw: face, kind: 'stop', sit: true });
+      }
+      // Standing room next to the pole, on the side away from the shelter, facing the road.
+      for (let k = 0; k < 4; k++) {
+        const along = -0.6 - k * 0.95 + (hash(id, k) - 0.5) * 0.4, back = 0.7 + hash(id, k + 9) * 1.1;
+        seats.push({ x: p.x + ux * along - toWay.x * back, y: p.y + uy * along - toWay.y * back, h, yaw: face + (hash(id, k + 17) - 0.5) * 0.9, kind: 'stop', sit: false });
       }
       return 0.15;
     }
@@ -665,6 +677,7 @@ function furniture(ms, kind, p, h, yaw, toWay, t, f, o = {}, counts = {}) {
       box('furniture', 'bench_wood', p.x, p.y, ux, uy, 1.8, 0.45, h + 0.42, h + 0.48);
       box('furniture', 'bench_wood', p.x + fx * 0.22, p.y + fy * 0.22, ux, uy, 1.8, 0.05, h + 0.5, h + 0.9);
       for (const s of [-1, 1]) box('furniture', 'pole_metal', p.x + ux * s * 0.75, p.y + uy * s * 0.75, ux, uy, 0.06, 0.45, h - 0.05, h + 0.42);
+      for (const s of [-0.45, 0.45]) seats.push({ x: p.x + ux * s - fx * 0.05, y: p.y + uy * s - fy * 0.05, h, yaw: Math.atan2(-fy, -fx), kind: 'bench', sit: true });
       return 0.6;
     }
     case 'waste_basket': cyl('furniture', 'bin', p.x, p.y, 0.25, h - 0.05, h + 0.9); return 0.3;

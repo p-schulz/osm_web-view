@@ -101,7 +101,9 @@ const at = (c, u, s, n = null, t = 0) => ({ x: c.x + u.x * s + (n ? n.x * t : 0)
 // Each item: {kind, len (along u), wid (along n), group, build(ms, c, u, n, h, f)}; n is the
 // side the item faces (open side, toward the path or the street).
 const ITEMS = {
-  bench: () => ({ kind: 'bench', len: 1.8, wid: 0.6, group: 'furniture', build(ms, c, u, n, h, f) {
+  bench: () => ({ kind: 'bench', len: 1.8, wid: 0.6, group: 'furniture',
+    seats: (c, u, n, h) => [-0.45, 0.45].map(s => ({ ...at(at(c, u, s), n, 0.05), h, yaw: Math.atan2(n.y, n.x), kind: 'bench', sit: true })),
+    build(ms, c, u, n, h, f) {
     box(ms, 'furniture', 'bench_wood', c, u, 1.8, 0.45, h + 0.42, h + 0.48, f);
     box(ms, 'furniture', 'bench_wood', at(c, n, -0.22), u, 1.8, 0.05, h + 0.5, h + 0.9, f);
     for (const s of [-0.75, 0.75]) box(ms, 'furniture', 'pole_metal', at(c, u, s), u, 0.06, 0.45, h - 0.05, h + 0.42, f);
@@ -197,7 +199,10 @@ const ITEMS = {
       }
     } };
   },
-  picnic: () => ({ kind: 'picnic_table', len: 1.9, wid: 1.6, group: 'furniture', build(ms, c, u, n, h, f) {
+  picnic: () => ({ kind: 'picnic_table', len: 1.9, wid: 1.6, group: 'furniture',
+    // Seated facing the table from both sides.
+    seats: (c, u, n, h) => [[-0.62, 1], [0.62, -1]].flatMap(([o, d]) => [-0.45, 0.45].map(s => ({ ...at(at(c, u, s), n, o * 0.85), h, yaw: Math.atan2(n.y * d, n.x * d), kind: 'picnic', sit: true }))),
+    build(ms, c, u, n, h, f) {
     box(ms, 'furniture', 'bench_wood', c, u, 1.8, 0.75, h + 0.72, h + 0.77, f);
     for (const s of [-0.62, 0.62]) box(ms, 'furniture', 'bench_wood', at(c, n, s), u, 1.8, 0.26, h + 0.42, h + 0.46, f);
     for (const s of [-0.7, 0.7]) box(ms, 'furniture', 'bench_wood', at(c, u, s), u, 0.08, 1.5, h - 0.03, h + 0.42, f);
@@ -295,7 +300,7 @@ const GRASS_DECAL = /^(dirt|flowers|leaves)$/;
 // C: { half, G, ground, nearWay(p, extra), inBuilding(p, pad), onBare(p), covers, uses, urban,
 //      plazaTris, footprints, roads, paths, obstacles (x, y, r triplets), liftOf(z), coverZ, useZ }
 export function emitProps(ms, C, o, feat, counts) {
-  const out = { points: [], lines: [], neon: [] };
+  const out = { points: [], lines: [], neon: [], seats: [] };
   const dens = Math.max(0, +(o.propDensity ?? 1));
   BIKES = o.parkedVehicles !== false;
   counts.props = 0; counts.decals = 0; counts.propKinds = {};
@@ -367,6 +372,7 @@ export function emitProps(ms, C, o, feat, counts) {
     if (hi - lo > 0.25 + 0.06 * Math.max(item.len, item.wid)) return false;
     const f = feat({ kind: 'prop', cls: item.kind, procedural: true, ...(item.word ? { word: item.word } : {}) });
     item.build(ms, c, u, n, lo, f, extra => feat(extra));
+    if (item.seats) out.seats.push(...item.seats(c, u, n, lo));
     if (item.bikes) counts.parkedBikes = (counts.parkedBikes ?? 0) + item.bikes;
     for (const q of cs) addOcc(q.x, q.y, q.r);
     if (item.len > 2 * item.wid) {

@@ -781,6 +781,8 @@ export function generate(net, opts) {
   }
 
   const traffic = o.traffic === false ? null : buildTraffic(net, o, style);
+  // Seats on benches and picnic tables, and waiting spots at bus stops, for the pedestrians.
+  if (traffic) traffic.seats = objects.seats ?? [];
   const fallbacks = ms.list().reduce((a, b) => a + (b.fallbacks ?? 0), 0);
   const meshes = ms.list().map(b => b.toArrays());
   const tris = {};

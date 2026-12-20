@@ -17,6 +17,9 @@ export const CAR_COLOURS = [0xe8e8e8, 0x1d1f22, 0x9aa0a6, 0x5b6168, 0x2c4a7a, 0x
 const A_DILEMMA = 3.2;        // deceleration that still counts as a comfortable stop on amber
 const B_COMF = 1.6;           // anticipation for lower speeds ahead
 const PED_LOOK = 1.4;         // drivers project pedestrians this far ahead [s]
+// Seats: initial occupancy and arrivals per second at a free seat (scaled by pedestrian density).
+const SEAT_OCC = { bench: 0.3, picnic: 0.22, stop: 0.4 };
+const SEAT_RATE = { bench: 1 / 160, picnic: 1 / 260, stop: 1 / 45 };
 const PED_MARGIN = 1.0;       // and keep this much extra clearance [m]
 
 function mulberry32(a) {
@@ -96,10 +99,19 @@ export class TrafficSim {
     this.seq = 0;
     this.desperate = false;
     this.updateSignals();
-    this.metrics = { spawned: 0, exited: 0, parked: 0, redEntries: 0, pedRedStarts: 0, pedCrossings: 0, blockedOverlaps: 0, forced: 0 };
+    this.metrics = { spawned: 0, exited: 0, parked: 0, redEntries: 0, pedRedStarts: 0, pedCrossings: 0, blockedOverlaps: 0, forced: 0, seatArrivals: 0, seatLeaves: 0 };
     this.trail = new TrajectoryBuffer(this.o.recordRows ?? 400000);
     this.lastRec = -1;
     this.spawnClock = this.sources.map(() => 0);
+    // Seats (benches, picnic tables, bus shelters) and standing spots at bus stops, each with
+    // the nearest node of the walking graph (within 30 m) to arrive from and leave to.
+    this.seats = (this.T.seats ?? []).map(s => ({ ...s, occ: null, node: -1 }));
+    this.idle = 0;
+    const PN = this.T.ped?.nodes ?? [];
+    for (const s of this.seats) {
+      let bd = 900;
+      for (let i = 0; i < PN.length; i += 3) { const d = (PN[i] - s.x) ** 2 + (PN[i + 1] - s.y) ** 2; if (d < bd) { bd = d; s.node = i / 3; } }
+    }
     if (this.o.vehicles) this.seedVehicles();
     if (this.o.peds) this.seedPeds();
     // Warm-up: let queues and platoons form before the first frame.
@@ -743,6 +755,72 @@ export class TrafficSim {
   seedPeds() {
     const n = this.pedTarget();
     for (let i = 0; i < n; i++) this.spawnPed(true);
+    for (const s of this.seats) if (this.rng() < Math.min(0.9, (SEAT_OCC[s.kind] ?? 0.3) * this.o.pedDensity)) this.spawnIdler(s, true);
+  }
+
+  // ---------- sitting and waiting ----------
+  // A pedestrian at a seat or a standing spot: walks there from the nearest walking-graph node
+  // (state 5), sits (3) or waits standing (4) for a while, then walks back to the node (6) and
+  // carries on as an ordinary walker. Spots without a node nearby fade in and out instead.
+  spawnIdler(s, initial) {
+    const N = this.T.ped.nodes;
+    const p = {
+      id: this.nextId++, link: -1, q: 0, dir: 1, v: 1.05 + 0.3 * this.rng(), off: 0, state: s.sit ? 3 : 4, wait: 0,
+      life: Infinity, age: initial ? 1 + this.rng() * 60 : 0, out: 0, jay: false, lastCw: -1, lastCwT: -99,
+      gait: this.rng() * 6.28, shirt: Math.floor(this.rng() * 8), size: 0.92 + 0.16 * this.rng(),
+      x: s.x, y: s.y, h: s.h, yaw: s.yaw, px: s.x, py: s.y, ph: s.h, pyaw: s.yaw, scale: 1,
+      seat: s, stay: s.kind === 'stop' ? 30 + 150 * this.rng() : 60 + 300 * this.rng(),
+    };
+    if (initial) p.stay *= this.rng();
+    if (!initial && s.node >= 0) {
+      p.state = 5; p.age = 1;
+      p.x = p.px = N[s.node * 3]; p.y = p.py = N[s.node * 3 + 1]; p.h = p.ph = N[s.node * 3 + 2];
+      p.yaw = p.pyaw = Math.atan2(s.y - p.y, s.x - p.x);
+    }
+    s.occ = p; this.idle++;
+    this.peds.push(p);
+    if (!initial) this.metrics.seatArrivals++;
+    return p;
+  }
+  stepIdler(p) {
+    const s = p.seat, N = this.T.ped.nodes;
+    p.age += DT;
+    p.px = p.x; p.py = p.y; p.ph = p.h; p.pyaw = p.yaw;
+    if (p.out > 0) { p.out += DT; p.scale = Math.max(0, 1 - p.out / 0.8); if (p.out > 0.8) this.removePed(p); return; }
+    p.scale = Math.min(1, p.age / 0.8);
+    if (p.state === 5 || p.state === 6) {
+      const tx = p.state === 5 ? s.x : N[s.node * 3], ty = p.state === 5 ? s.y : N[s.node * 3 + 1], th = p.state === 5 ? s.h : N[s.node * 3 + 2];
+      const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy), step = p.v * DT;
+      if (d <= step) {
+        p.x = tx; p.y = ty; p.h = th;
+        if (p.state === 5) { p.state = s.sit ? 3 : 4; p.yaw = s.yaw; } else this.idlerJoins(p);
+        return;
+      }
+      p.x += (dx / d) * step; p.y += (dy / d) * step; p.h += (th - p.h) * Math.min(1, step / d);
+      p.yaw = Math.atan2(dy, dx); p.gait += p.v * DT * 3.6;
+      return;
+    }
+    p.stay -= DT;
+    // Waiting at a stop: look up and down the road now and then.
+    if (p.state === 4 && this.rng() < 0.15 * DT) p.yaw = s.yaw + (this.rng() - 0.5) * 1.4;
+    if (p.stay > 0) return;
+    this.metrics.seatLeaves++;
+    if (s.node >= 0) { p.state = 6; p.yaw = Math.atan2(N[s.node * 3 + 1] - p.y, N[s.node * 3] - p.x); }
+    else p.out = DT;
+  }
+  // Leave the seat at its walking-graph node and walk on as an ordinary pedestrian.
+  idlerJoins(p) {
+    const G = this.T.ped, node = p.seat.node;
+    const alt = G.adj[node].filter(i => G.links[i].cw < 0);
+    if (!alt.length) { p.out = DT; return; }
+    p.seat.occ = null; p.seat = null; this.idle--;
+    const li = alt[Math.floor(this.rng() * alt.length)], l = G.links[li];
+    p.link = li; p.dir = l.a === node ? 1 : -1;
+    if (l.a === l.b) p.dir = 1;
+    p.q = p.dir > 0 ? 0 : l.len;
+    p.state = 0; p.wait = 0; p.off = (this.rng() - 0.5) * 1.0;
+    p.life = p.age + 40 + 120 * this.rng();
+    this.pedPose(p);
   }
   pedTarget() { return Math.min(this.o.maxPeds ?? 1500, Math.round(this.o.pedDensity * this.walkLen / 30)); }
   spawnPed(initial) {
@@ -768,6 +846,7 @@ export class TrafficSim {
   removePed(p) {
     const k = this.peds.indexOf(p);
     if (k >= 0) this.peds.splice(k, 1);
+    if (p.seat) { p.seat.occ = null; p.seat = null; this.idle--; return; }
     if (p.state === 1) this.dropFrom(this.pedWait, p);
     if (p.state === 2) this.dropFrom(this.pedOn, p);
   }
@@ -781,8 +860,14 @@ export class TrafficSim {
   stepPeds() {
     const G = this.T.ped;
     const target = this.pedTarget();
-    if (this.peds.length < target && this.rng() < 0.5) this.spawnPed(false);
+    if (this.peds.length - this.idle < target && this.rng() < 0.5) this.spawnPed(false);
+    // New arrivals at free seats and stops.
+    for (const s of this.seats) {
+      if (s.occ) continue;
+      if (this.rng() < (SEAT_RATE[s.kind] ?? 1 / 160) * this.o.pedDensity * DT) this.spawnIdler(s, false);
+    }
     for (const p of [...this.peds]) {
+      if (p.seat) { this.stepIdler(p); continue; }
       p.age += DT;
       if (p.age > p.life && p.state === 0) p.out += DT;
       if (p.out > 0.8) { this.removePed(p); continue; }
@@ -938,7 +1023,7 @@ export class TrafficSim {
   record() {
     const t = this.t;
     for (const v of this.vehicles) this.trail.push(t, v.id, TYPE_CODE[v.type], v.x, v.y, v.h, v.yaw, v.pitch, v.v, v.L, v.W, v.H);
-    for (const p of this.peds) this.trail.push(t, p.id, 4, p.x, p.y, p.h, p.yaw, 0, p.state === 1 ? 0 : p.v, 0.5, 0.6, 1.75 * p.size);
+    for (const p of this.peds) this.trail.push(t, p.id, 4, p.x, p.y, p.h, p.yaw, 0, p.state === 1 || p.state === 3 || p.state === 4 ? 0 : p.v, 0.5, 0.6, (p.state === 3 ? 1.3 : 1.75) * p.size);
   }
   trajectoriesCSV() { return this.trail.csv(); }
 
@@ -949,6 +1034,7 @@ export class TrafficSim {
       t: this.t, vehicles: this.vehicles.length, moving, waiting,
       meanSpeed: this.vehicles.length ? sv / this.vehicles.length : 0,
       peds: this.peds.length, crossing: this.peds.filter(p => p.state === 2).length, pedWaiting: this.peds.filter(p => p.state === 1).length,
+      sitting: this.peds.filter(p => p.state === 3).length, atStops: this.peds.filter(p => p.seat?.kind === 'stop' && (p.state === 3 || p.state === 4)).length,
       ...this.metrics,
     };
   }

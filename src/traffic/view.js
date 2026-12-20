@@ -280,11 +280,29 @@ export class TrafficView {
     for (const p of list) {
       const k = p.size;
       const base = this.basis(p, alpha, p.pyaw, p.yaw, 0, p.scale * k).clone();
-      const walking = p.state !== 1;
+      // States: 0 walking, 1 waiting to cross, 2 crossing, 3 sitting, 4 waiting at a stop,
+      // 5 / 6 walking to / from a seat.
+      const walking = p.state === 0 || p.state === 2 || p.state === 5 || p.state === 6;
       const sw = walking ? Math.sin(p.gait) * 0.5 : 0;
       const shirt = this.semantic ? SEM.person : (p.shirtHex ?? SHIRTS[p.shirt % SHIRTS.length]);
       const trousers = this.semantic ? SEM.person : TROUSERS[p.id % TROUSERS.length];
       const skin = this.semantic ? SEM.person : SKIN[p.id % SKIN.length];
+      if (p.state === 3) {
+        // Seated: hips on the seat (0.47 m), thighs forward, shins down, hands in the lap.
+        const part = (pool, col, x, y, z, sx, sy, sz, rz = 0) => {
+          e.set(0, 0, rz); q.setFromEuler(e);
+          local.compose(pos.set(x, y, z), q, sc.set(sx, sy, sz));
+          P[pool].push(m.multiplyMatrices(base, local), c.set(col), p);
+        };
+        part('torso', shirt, -0.1, 0.77, 0, 0.24, 0.6, 0.42, 0.06);
+        part('skin', skin, -0.07, 1.21, 0, 0.21, 0.24, 0.2);
+        for (const side of [-1, 1]) {
+          part('limb', trousers, 0.13, 0.47, side * 0.1, 0.46, 0.16, 0.15);
+          part('limb', trousers, 0.35, 0.24, side * 0.1, 0.15, 0.46, 0.14);
+          part('limb', shirt, 0.02, 0.86, side * 0.24, 0.09, 0.46, 0.09, 0.55);
+        }
+        continue;
+      }
       // Torso and head.
       local.compose(pos.set(0, 1.18, 0), q.identity(), sc.set(0.24, 0.6, 0.42));
       P.torso.push(m.multiplyMatrices(base, local), c.set(shirt), p);

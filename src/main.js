@@ -388,7 +388,7 @@ function updateTrafficStats(force) {
   if (!sim) { $('tStats').textContent = state.result ? 'No drivable lanes in this extent.' : ''; return; }
   const s = sim.stats();
   $('tStats').textContent = `t = ${s.t.toFixed(0)} s · ${s.vehicles} vehicles (${s.moving} moving, mean ${(s.meanSpeed * 3.6).toFixed(0)} km/h) · ` +
-    `${s.peds} pedestrians (${s.crossing} crossing) · ${state.result.traffic.stats.signals} signal controllers`;
+    `${s.peds} pedestrians (${s.crossing} crossing, ${s.sitting} sitting, ${s.atStops} at bus stops) · ${state.result.traffic.stats.signals} signal controllers`;
 }
 viewer.onTick = () => {
   const now = performance.now();
@@ -448,11 +448,15 @@ function showAgent(a) {
       ['waiting for', a.wait > 0.5 ? `${a.wait.toFixed(0)} s` : '–']);
   } else {
     title = `Pedestrian · #${a.id}`;
-    const l = sim.T.ped.links[a.link];
-    const cw = l.cw >= 0 ? sim.T.crosswalks[l.cw] : null;
-    rows.push(['speed', `${(a.state === 1 ? 0 : a.v * (a.state === 2 ? 1.15 : 1) * 3.6).toFixed(1)} km/h`],
-      ['state', a.state === 1 ? `waiting to cross (${cw.kind.replace('_arm', ' at junction').replace('jay', 'jaywalking').replace('plain', 'unmarked')})` : a.state === 2 ? `crossing (${cw.kind.replace('_arm', '').replace('jay', 'jaywalking').replace('plain', 'unmarked')})` : 'walking'],
-      ['height', `${(1.75 * a.size).toFixed(2)} m`]);
+    const l = a.link >= 0 ? sim.T.ped.links[a.link] : null;
+    const cw = l?.cw >= 0 ? sim.T.crosswalks[l.cw] : null;
+    const place = a.seat ? { bench: 'on a bench', picnic: 'at a picnic table', stop: 'at a bus stop' }[a.seat.kind] : '';
+    const still = a.state === 1 || a.state === 3 || a.state === 4;
+    rows.push(['speed', `${(still ? 0 : a.v * (a.state === 2 ? 1.15 : 1) * 3.6).toFixed(1)} km/h`],
+      ['state', a.state === 1 ? `waiting to cross (${cw.kind.replace('_arm', ' at junction').replace('jay', 'jaywalking').replace('plain', 'unmarked')})` : a.state === 2 ? `crossing (${cw.kind.replace('_arm', '').replace('jay', 'jaywalking').replace('plain', 'unmarked')})`
+        : a.state === 3 ? `sitting ${place}` : a.state === 4 ? `waiting ${place}` : a.state === 5 ? `walking to a seat ${place}` : a.state === 6 ? 'getting up, walking on' : 'walking'],
+      ...(a.seat && (a.state === 3 || a.state === 4) ? [['stays for', `${Math.max(0, a.stay).toFixed(0)} s more`]] : []),
+      ['height', `${((a.state === 3 ? 1.3 : 1.75) * a.size).toFixed(2)} m`]);
   }
   const ll = state.proj.inverse(a.x, a.y);
   rows.push(['position', `x ${a.x.toFixed(2)}  y ${a.y.toFixed(2)}  h ${a.h.toFixed(2)} m`], ['heading', `${(((90 - a.yaw * 180 / Math.PI) % 360 + 360) % 360).toFixed(0)}° from north`],

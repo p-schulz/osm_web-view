@@ -302,6 +302,7 @@ function dodge(dt) {
   const p = game.player, sim = game.sim;
   const car = p.mode === 'car' ? p.car : null;
   for (const q of sim.peds) {
+    if (q.seat && (q.state === 3 || q.state === 4)) continue;   // sitting or waiting at a stop
     let tx = 0, ty = 0;
     if (car && Math.abs(q.x - p.x) < 16 && Math.abs(q.y - p.y) < 16) {
       const vx = p.vx, vy = p.vy, sp = Math.hypot(vx, vy);

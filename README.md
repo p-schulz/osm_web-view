@@ -39,6 +39,7 @@ and drive it under a top-down camera.
 ![Rain after sunset: wet paving, puddles, rain streaks and neon glow](docs/rain.jpg)
 ![A procedural food stand on open ground at dusk, with its neon sign and glow](docs/props.jpg)
 ![Parked cars on inferred street parking in Monaco, with simulated traffic in the lanes](docs/parked.jpg)
+![Pedestrians sitting in a bus shelter and waiting at the stop (synthetic test data)](docs/seated.jpg)
 
 ## Quick start
 
@@ -442,6 +443,22 @@ draws it with instanced meshes (`src/traffic/view.js`). Panel: *Traffic*.
   can still stop. Unmarked: a gap of the crossing time plus 2 s (jaywalking: plus 3.5 s).
   Nobody steps in front of a moving vehicle that cannot stop; after 40 s of waiting a
   pedestrian turns away.
+- **Sitting and waiting.** The generator lists seats and standing spots for the simulation:
+  - seats: two per bench (mapped and procedural), four per picnic table, three on a bench in
+    every bus shelter (the shelters now have one);
+  - standing spots: four next to each bus stop pole, facing the road.
+
+  At the start about 30 % of bench seats, 22 % of picnic seats and 40 % of bus stop spots are
+  taken (scaled by the pedestrian density). Free spots fill again over time (about every
+  45 s at a stop, 160 s on a bench).
+
+  A pedestrian arrives on foot from the nearest node of the walking graph (within 30 m), sits
+  (seated pose) or waits standing, and looks up and down the road at a stop. After 1-6 minutes
+  on a bench, or 0.5-3 minutes at a stop, they get up, walk back to that node and carry on as
+  an ordinary walker. Spots with no walking graph nearby fade people in and out instead. The
+  inspector shows "sitting on a bench", "waiting at a bus stop" and the time left. The
+  trajectories CSV has them with speed 0 (height 1.3 m when seated). Free-roam vehicles do
+  not push them aside.
 - **Output.** *Trajectories CSV* writes agent states at 10 Hz in the GLB frame (x east, y
   north, z up, origin at the search point): `t, id, type, x, y, z, yaw, pitch, speed,
   length, width, height`, for about the last 10 minutes. In the semantic view, vehicles,
@@ -744,6 +761,9 @@ The synthetic checks also cover:
   (80 × 80 m triangle minus the island), water / island / land points, and the free-roam
   block; on Monaco the sea share of the extent, water in the south-east and land in the
   north-west, and on terrain the sea surface at sea level with the seabed below it;
+- sitting and waiting pedestrians (traffic runs): people on their seats and at stops, none
+  off their spot or two on one seat, arrivals and departures during the run; the e2e test
+  picks a seated pedestrian and checks the inspector text;
 - parked vehicles: diagonal, inferred-street and lot cars and stalls in plausible numbers,
   no parked car on a travel or cycle lane or in a building, bicycles present, the same list
   on a second run, and nothing with the options off; the e2e test takes over a car parked at
@@ -855,8 +875,9 @@ district overlay, and in free roam checks the time key, the weather key and the 
 - **Areas.** `area:highway` outlines of carriageways (detailed road-surface mapping) are not
   used to replace the generated ribbons. Areas are not clipped against roads that cross them.
 - **Traffic.** Vehicles do not change lanes; the lane is fixed by the connector taken at the
-  previous junction. There is no overtaking, no parking manoeuvre, no cyclists, no trams and
-  no bus stops. Signals run fixed time. Where carriageways overlap in OSM, or a connector
+  previous junction. There is no overtaking, no parking manoeuvre, no cyclists and no trams.
+  Buses do not stop at bus stops, and the people waiting there do not board: they leave after
+  a while. Signals run fixed time. Where carriageways overlap in OSM, or a connector
   through a junction cluster crosses itself, vehicles can overlap. Rare deadlocks are broken
   after 60–100 s (counted as "gridlock breaks"). Vehicles stuck for 150 s are removed.
 - **Land cover and objects.** Land cover on terrain follows the ground mesh in height, and

@@ -139,10 +139,13 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   ok(tr && tr.veh > 0 && tr.peds > 0 && tr.t > 0.5 && tr.heads > 0, `traffic ${JSON.stringify(tr)}`);
   await page.evaluate(() => window.__viewer.onPickAgent(window.__traffic().vehicles[0]));
   ok(/km\/h/.test(await page.textContent('#inspector')), 'vehicle inspector');
+  // Pedestrians sitting on benches and waiting at bus stops, with their own inspector text.
+  const sit = await page.evaluate(() => { const s = window.__traffic(), st = s.stats(), p = s.peds.find(q => q.state === 3); if (p) window.__viewer.onPickAgent(p); return { sitting: st.sitting, atStops: st.atStops, picked: !!p }; });
+  ok(sit.sitting > 0 && sit.atStops > 0 && sit.picked && /sitting (on a bench|at a picnic table|at a bus stop)/.test(await page.textContent('#inspector')), `seated pedestrians ${JSON.stringify(sit)}`);
   const [csv] = await Promise.all([page.waitForEvent('download'), page.click('#tCsv')]);
   const csvText = fs.readFileSync(await csv.path(), 'utf8');
   ok(csvText.startsWith('t,id,type,x,y,z') && csvText.split('\n').length > 10, 'trajectory csv');
-  console.log(`traffic: ${tr.veh} vehicles, ${tr.peds} pedestrians, ${tr.heads} signal heads, csv ${csvText.split('\n').length - 2} rows`);
+  console.log(`traffic: ${tr.veh} vehicles, ${tr.peds} pedestrians (${sit.sitting} sitting, ${sit.atStops} at bus stops), ${tr.heads} signal heads, csv ${csvText.split('\n').length - 2} rows`);
 
   // Clock, weather and retro style: the Night preset runs the clock forward to 23:30 and
   // lights windows and lamps; rain wets the ground and grows puddles; retro renders offscreen.

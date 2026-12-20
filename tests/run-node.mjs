@@ -478,6 +478,16 @@ function trafficChecks(c, out) {
   check(s.exited + s.parked > 20 && s.pedCrossings > 20, 'traffic throughput');
   check(movingSum / samples > 0.5, 'too many vehicles standing (gridlock)');
   check(sim.vehicles.every(v => v.wait < 150), 'vehicle stuck for more than 150 s');
+  // Sitting on benches and waiting at bus stops: people at their spots, arriving and leaving
+  // over the run, and the ones who left walking on the graph.
+  if (T.seats?.length) {
+    const seated = sim.peds.filter(p => p.seat && (p.state === 3 || p.state === 4));
+    const off = seated.filter(p => Math.hypot(p.x - p.seat.x, p.y - p.seat.y) > 0.05 || Math.abs(p.h - p.seat.h) > 0.05).length;
+    const twice = new Set(sim.seats.filter(q => q.occ).map(q => q.occ)).size !== sim.seats.filter(q => q.occ).length;
+    console.log(`  seats: ${T.seats.length} spots, ${s.sitting} sitting, ${s.atStops} at bus stops; ${s.seatArrivals} arrived and ${s.seatLeaves} left during the run`);
+    check(s.sitting > 0 && (c.name !== 'synthetic' || s.atStops > 0) && off === 0 && !twice, `sitting / waiting pedestrians (${s.sitting}, ${s.atStops}, ${off} off their spot)`);
+    check(s.seatArrivals > 0 && s.seatLeaves > 0, 'pedestrians arrive at and leave seats');
+  }
   // Deterministic for a seed.
   const runA = new TrafficSim(structuredClone(T), { seed: 5, warmup: 5 }), runB = new TrafficSim(structuredClone(T), { seed: 5, warmup: 5 });
   for (let i = 0; i < 200; i++) { runA.tick(); runB.tick(); }
