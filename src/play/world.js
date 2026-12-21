@@ -22,6 +22,7 @@ export class WorldGrid {
     this.block = new Float32Array(N).fill(-Infinity);
     this.ovLow = new Float32Array(N).fill(Infinity);
     this.ovTop = new Float32Array(N).fill(-Infinity);
+    this.barTop = new Float32Array(N).fill(-Infinity);   // fences, walls, hedges: top (a jump clears them)
     this.pass = new Uint8Array(N);      // under a passage way (tunnel=building_passage, covered=yes)
     this.water = new Float32Array(N).fill(NaN);
     this.paved = new Uint8Array(N);
@@ -48,14 +49,19 @@ export class WorldGrid {
   }
 
   // Trunks, posts and furniture (circles) and barriers (thick polylines) block their cells.
+  // Barriers with a height (fences, walls, hedges) block up to their top: walking never gets
+  // past them, a jump does.
   addObjects({ points, lines }) {
     const c = this.cell;
-    const mark = (x, y, r) => {
+    const mark = (x, y, r, h = null) => {
       const R = Math.max(r, c * 0.45);
       for (let yy = y - R; yy <= y + R + 1e-6; yy += c * 0.5) for (let xx = x - R; xx <= x + R + 1e-6; xx += c * 0.5) {
         if (Math.hypot(xx - x, yy - y) > R) continue;
         const k = this.idx(xx, yy);
-        if (k >= 0 && !this.footOnly[k]) this.block[k] = SOLID;   // roof stairs stay passable
+        if (k < 0 || this.footOnly[k]) continue;                  // roof stairs stay passable
+        const g = Number.isNaN(this.low[k]) ? this.top[k] : this.low[k];
+        if (h == null || Number.isNaN(g)) this.block[k] = SOLID;
+        else this.barTop[k] = Math.max(this.barTop[k], g + h);
       }
     };
     for (let i = 0; i < points.length; i += 3) mark(points[i], points[i + 1], points[i + 2]);
@@ -64,7 +70,7 @@ export class WorldGrid {
       for (let i = 0; i + 3 < P.length; i += 2) {
         const ax = P[i], ay = P[i + 1], bx = P[i + 2], by = P[i + 3];
         const L = Math.hypot(bx - ax, by - ay), m = Math.max(1, Math.ceil(L / (c * 0.5)));
-        for (let s = 0; s <= m; s++) mark(ax + ((bx - ax) * s) / m, ay + ((by - ay) * s) / m, l.w / 2);
+        for (let s = 0; s <= m; s++) mark(ax + ((bx - ax) * s) / m, ay + ((by - ay) * s) / m, l.w / 2, l.h ?? null);
       }
     }
   }
@@ -190,11 +196,12 @@ export class WorldGrid {
 
   // Inside a building or against a wall (the obstacle is clearly above the feet; parapets
   // of 0.7 m can be stepped over).
-  // head: the height the body reaches above h (overhead things lower than that block).
-  blocked(x, y, h, head = 1.9) {
+  // head: the height the body reaches above h (overhead things lower than that block);
+  // step: what can be stepped over on foot (in the air the feet must clear the edge).
+  blocked(x, y, h, head = 1.9, step = 0.8) {
     if (Math.abs(x) > this.half - 0.5 || Math.abs(y) > this.half - 0.5) return true;
     const k = this.idx(x, y);
-    return k >= 0 && (this.block[k] > h + 0.8 || (this.ovTop[k] > h + 0.8 && this.ovLow[k] < h + head));
+    return k >= 0 && (this.block[k] > h + step || this.barTop[k] > h + 0.02 || (this.ovTop[k] > h + step && this.ovLow[k] < h + head));
   }
   // For vehicles (H: their height): also stairs above the wheels.
   blockedCar(x, y, h, H = 2.0) {

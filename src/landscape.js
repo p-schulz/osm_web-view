@@ -326,7 +326,7 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
         const pts = densifyLine(piece, flat ? 1e9 : 4).map(q => ({ ...q, h: ground(q.x, q.y) }));
         if (pts.length < 2) continue;
         extrude(ms.get(def.group, def.mat), pts, W, (def.h0 ?? 0), Hh, f);
-        out.lines.push({ pts: Float32Array.from(pts.flatMap(q => [q.x, q.y])), w: Math.max(W, 0.3) });
+        out.lines.push({ pts: Float32Array.from(pts.flatMap(q => [q.x, q.y])), w: Math.max(W, 0.3), h: Hh });   // h: free roam jumps over
         counts.barriers++;
       }
     }

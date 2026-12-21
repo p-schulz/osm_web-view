@@ -564,7 +564,7 @@ function spawnCarNear() {
 }
 
 // ---------- frame ----------
-const asBox = v => ({ x: v.x, y: v.y, h: v.h, yaw: v.yaw, L: v.L, W: v.W, v: v.v ?? 0, ref: v });
+const asBox = v => ({ x: v.x, y: v.y, h: v.h, yaw: v.yaw, L: v.L, W: v.W, H: v.H ?? 1.6, v: v.v ?? 0, ref: v });
 const NO_KEYS = {};
 // Everything solid that moves or can be moved: traffic, trams and trains, parked and
 // abandoned vehicles, police cars, the player's vehicle, the phone booth.
@@ -770,7 +770,7 @@ function buildMinimap() {
   // Buildings from the blocking grid.
   const n = world.n, img = ctx.createImageData(n, n);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const o = ((n - 1 - j) * n + i) * 4, b = world.block[j * n + i] > -Infinity || world.ovTop[j * n + i] > -Infinity;
+    const o = ((n - 1 - j) * n + i) * 4, b = world.block[j * n + i] > -Infinity || world.ovTop[j * n + i] > -Infinity || world.barTop[j * n + i] > -Infinity;
     img.data[o] = b ? 92 : 0; img.data[o + 1] = b ? 92 : 0; img.data[o + 2] = b ? 98 : 0; img.data[o + 3] = b ? 255 : 0;
   }
   const tmp = document.createElement('canvas');

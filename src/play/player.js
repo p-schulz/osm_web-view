@@ -2,7 +2,8 @@
 // vehicles, arcade driving with drift, collisions against buildings and vehicles.
 // World frame: x east, y north, h up; yaw = heading angle from east, counter-clockwise.
 
-const FOOT = { walk: 1.7, run: 5.0, back: 1.1, turn: 3.4, radius: 0.32, climb: 1.0, jump: 4.6, g: 9.81 };
+// jump / g: up to 2.4 m (fences, walls, cars and vans; not buses), 1.1 s in the air.
+const FOOT = { walk: 1.7, run: 5.0, back: 1.1, turn: 3.4, radius: 0.32, climb: 1.0, jump: 8.8, g: 16 };
 export const CAR_SPECS = {
   car:   { vmax: 38, acc: 5.0, brake: 10, rev: 7, wheelbase: 2.7, steer: 0.62, grip: 9 },
   van:   { vmax: 32, acc: 3.8, brake: 9, rev: 6, wheelbase: 3.2, steer: 0.58, grip: 8 },
@@ -92,7 +93,7 @@ export class Player {
     // Slide along building walls: try the full step, then each axis. Steps up to 1 m are
     // climbed; any drop is allowed (you fall); in the air only walls stop you.
     const ok = (x, y) => {
-      if (this.world.blocked(x, y, this.h)) return false;
+      if (this.world.blocked(x, y, this.h, 1.9, this.air ? 0.1 : 0.8)) return false;
       return this.air || this.surface(x, y, this.h, FOOT.climb) <= this.h + FOOT.climb;
     };
     if (ok(this.x + dx, this.y + dy)) { this.x += dx; this.y += dy; }
@@ -103,6 +104,7 @@ export class Player {
     const me = { x: this.x, y: this.y, yaw: this.yaw, L: FOOT.radius * 2, W: FOOT.radius * 2 };
     for (const o of others) {
       if (Math.abs(o.x - this.x) > 12 || Math.abs(o.y - this.y) > 12 || Math.abs((o.h ?? this.h) - this.h) > 2) continue;
+      if (this.h > (o.h ?? this.h) + (o.H ?? 2.5) - 0.05) continue;      // jumping over it
       const p = obbPush(me, o);
       if (p && (o.v ?? 0) > 3) this.impacts.push({ ref: o.ref ?? null, speed: o.v, foot: true });
       if (p && !this.world.blocked(this.x + p.x, this.y + p.y, this.h)) { this.x += p.x; this.y += p.y; me.x = this.x; me.y = this.y; }

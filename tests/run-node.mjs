@@ -434,7 +434,7 @@ function stairChecks(c, out) {
   check(climbed === list.length, `roof stairs climbable (${climbed}/${list.length})`);
   check(steps < 0.85, 'roof stairs too steep');
   check(fallOk !== false, 'falling off a roof');
-  check(Math.abs(apex - h0 - 1.08) < 0.1 && !j.air && Math.abs(j.h - h0) < 0.05 && tAir > 0.8 && tAir < 1.1, 'jump height and landing');
+  check(Math.abs(apex - h0 - 2.42) < 0.1 && !j.air && Math.abs(j.h - h0) < 0.05 && tAir > 1.0 && tAir < 1.25, 'jump height and landing');
   if (c.name === 'synthetic') check(S.length >= 1, 'synthetic set has roof stairs');
   if (c.name === 'monaco') check(S.length > 60 && tris / S.length < 400, `Monaco roof stairs (${S.length}, ${tris} triangles)`);
 }
@@ -630,6 +630,27 @@ function trafficChecks(c, out) {
   };
   check(Object.values(r).every(Boolean), `overhead buildings in the walk grid ${JSON.stringify(r)}`);
   console.log(`overhead: walk and drive under a raised part and through a passage, blocked inside them ${JSON.stringify(r)}`);
+}
+
+// Jumping: a 1.4 m fence and a parked car stop a running walker, a running jump clears both;
+// a 4 m city wall stays in the way.
+{
+  const sq = (h, x0, y0, s) => ({ positions: new Float32Array([x0, h, -y0, x0 + s, h, -y0, x0 + s, h, -(y0 + s), x0, h, -(y0 + s)]), indices: new Uint32Array([0, 1, 2, 0, 2, 3]) });
+  const ground = { group: 'ground', ...sq(0, -40, -40, 80) };
+  const fence = { pts: Float32Array.of(5, -20, 5, 20), w: 0.3, h: 1.4 }, wall = { pts: Float32Array.of(5, -20, 5, 20), w: 1.2, h: 4 };
+  const car = { x: 10, y: 0, h: 0, yaw: Math.PI / 2, L: 4.4, W: 1.8, H: 1.5 };
+  const run = (line, others, jumps) => {
+    const W = new WorldGrid([ground], 40, { points: new Float32Array(0), lines: line ? [line] : [] });
+    const pl = new Player(W, 0, 0, 0), left = [...jumps];
+    for (let t = 0; t < 4; t += 0.02) {
+      if (left.length && pl.x >= left[0] && !pl.air) { pl.jump(); left.shift(); }
+      pl.update(0.02, { up: true, run: true }, others);
+    }
+    return +pl.x.toFixed(2);
+  };
+  const r = { fenceWalk: run(fence, [], []), fenceJump: run(fence, [], [3.3]), carWalk: run(null, [car], []), carJump: run(null, [car], [7.8]), both: run(fence, [car], [3.3, 7.8]), wallJump: run(wall, [], [3.3]) };
+  check(r.fenceWalk < 4.8 && r.fenceJump > 12 && r.carWalk < 9.2 && r.carJump > 12 && r.both > 12 && r.wallJump < 4.6, `jumping over a fence and a car ${JSON.stringify(r)}`);
+  console.log(`jump: a running walker ends at x = ${JSON.stringify(r)} (fence at 5, car across x 9.1..10.9, city wall at 5)`);
 }
 
 // Default start map: the square that covers a file's full <bounds> (or all nodes without bounds).

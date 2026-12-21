@@ -569,9 +569,12 @@ place search and bundle/OSM file loading.
 
 - **On foot:** 1.7 m/s walking, 5 m/s running. You slide along building walls, and vehicles
   push you aside. Steps up to 1 m are climbed; walking off anything higher drops you with
-  gravity, and Space jumps about 1 m high (0.9 s in the air), enough to hop onto a low wall
-  or over a parapet. In classic mode a fall of more than 4 m hurts (11 health per metre
-  beyond that).
+  gravity (16 m/s², a little arcade). Space jumps 2.4 m high (1.1 s in the air): over fences,
+  hedges and walls (they block up to their mapped or default height: fence and hedge 1.4 m,
+  wall 1.8 m, guard rail 0.8 m; walking never passes them, city walls of 4 m stay in the way),
+  over cars and vans (not buses or trucks), and onto roofs up to about 2.3 m. In the air the
+  feet must clear a building's edge. In classic mode a fall of more than 4 m hurts (11 health
+  per metre beyond that).
 - **Roofs:** building roofs are walkable. Reach them by the roof stairs (see below; yellow
   lines on the minimap), then walk across, jump over parapets, drop onto lower roofs next
   door or back to the street. Police cars and officers stay on the ground, and an arrest
@@ -1040,7 +1043,8 @@ Roof stairs and moving on foot (Node, every case): a walker with the free-roam p
 every stair from its foot onto the roof (all 1 + 1 + 108 + 96 + 11 stairs of the five cases
 make it), the stairs are no steeper than 40°, a walker stepping off the open side of a top
 landing falls and lands on the ground or a lower roof, and a jump on flat ground rises
-1.03 m and lands where it started after about 0.9 s. The e2e test jumps with Space and walks
+2.3 m and lands where it started after about 1.1 s; a running walker is stopped by a 1.4 m
+fence and by a parked car and clears both with a jump, but not a 4 m city wall. The e2e test jumps with Space and walks
 from a top landing onto its roof.
 
 Free roam jobs and classic mode (e2e): the booth rings, E answers it, the courier job runs
