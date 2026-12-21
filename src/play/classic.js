@@ -6,7 +6,11 @@
 import { Player } from './player.js';
 import { VEHICLE_TYPES } from '../traffic/sim.js';
 
-const HP = { car: 100, van: 130, bus: 220, truck: 220, tank: 2500 };
+// Hit points: a car takes about four crashes at 50 km/h, ten at 30 km/h, or a dozen pistol
+// rounds before it burns.
+const HP = { car: 260, van: 320, bus: 520, truck: 520, tank: 2500 };
+const POLICE_HP = 340;
+export const maxHp = v => (v.police ? POLICE_HP : HP[v.type] ?? HP.car);
 const WITNESS = 45;      // police within this distance see a crime
 const POLICE_COLOR = 0xeef0f2;
 
@@ -93,7 +97,7 @@ export class Classic {
     const q = far[Math.floor(Math.random() * far.length)];
     const car = {
       id: -5000 - this.nextId++, type: 'car', ty: VEHICLE_TYPES.car, police: true, siren: true, L: 4.8, W: 1.9, H: 1.5, color: POLICE_COLOR,
-      x: q.x, y: q.y, h: q.h, yaw: q.yaw, px: q.x, py: q.y, ph: q.h, pyaw: q.yaw, pitch: 0, ppitch: 0, v: 0, a: 0, out: 0, brake: 0, lightsOff: false, hp: 140,
+      x: q.x, y: q.y, h: q.h, yaw: q.yaw, px: q.x, py: q.y, ph: q.h, pyaw: q.yaw, pitch: 0, ppitch: 0, v: 0, a: 0, out: 0, brake: 0, lightsOff: false, hp: POLICE_HP,
     };
     const drv = new Player(this.game.world, q.x, q.y, q.yaw);
     drv.enter(car);
@@ -215,7 +219,7 @@ export class Classic {
   }
 
   // ---------- damage ----------
-  hpOf(v) { return (v.hp ??= v.police ? 140 : HP[v.type] ?? 100); }
+  hpOf(v) { return (v.hp ??= maxHp(v)); }
   // cause: 'shot' | 'blast' | 'impact' | 'self'. Shooting or blowing up police is a crime.
   damage(v, amount, cause = 'shot') {
     if (!v || v.wreck || v.rail || amount <= 0) return;
@@ -249,7 +253,7 @@ export class Classic {
     }
     this.stats.wrecks++;
     this.ctx.fx.explosion(v.x, v.y, v.h, v.type === 'tank' ? 1.6 : 1);
-    this.blast(v.x, v.y, v.h, 6, 110, v);
+    this.blast(v.x, v.y, v.h, 6, 280, v);
     v.smoke = 10;
   }
   blast(x, y, h, r, dmg, source = null) {
@@ -302,7 +306,9 @@ export class Classic {
       if (d > 30 || d < 0.3) return;
       const a = Math.abs(wrap(Math.atan2(dy, dx) - p.yaw));
       if (a > Math.max(0.21, Math.atan2(r, d))) return;
-      const s = a * 30 + d * 0.05;
+      let s = a * 30 + d * 0.05;
+      // Mouse aim: what is under the crosshair comes first.
+      if (this.aim) { const da = Math.hypot(o.x + (o.ox ?? 0) - this.aim.x, o.y + (o.oy ?? 0) - this.aim.y); if (da < r + 1.2) s = -10 + da; }
       if (s < bs) { bs = s; best = { o, kind, d }; }
     };
     for (const q of g.sim?.peds ?? []) if (Math.abs(q.x - p.x) < 31 && Math.abs(q.y - p.y) < 31) consider(q, 'ped', 0.4);
@@ -363,7 +369,7 @@ export class Classic {
       s.mesh.position.set(s.x, s.h, -s.y);
       if (hit) {
         this.ctx.fx.explosion(s.x, s.y, s.h - 1.5, 1.3);
-        this.blast(s.x, s.y, s.h - 1.5, 7, 220, p.car);
+        this.blast(s.x, s.y, s.h - 1.5, 7, 560, p.car);
         this.ctx.fx.drop(s.mesh);
         this.shells.splice(i, 1);
       }
@@ -459,6 +465,7 @@ export class Classic {
     Object.assign(p.ped, { x: p.x, y: p.y, h: p.h, px: p.x, py: p.y, ph: p.h, yaw: p.yaw, pyaw: p.yaw, state: 1 });
     this.heat = 0; this.health = 100; this.down = null;
     this.clearPolice();
+    this.ctx.respawned?.();
   }
 
   // ---------- frame ----------
@@ -493,8 +500,9 @@ export class Classic {
     // Collisions the player caused or suffered.
     for (const im of p.impacts) {
       if (im.foot) { if (im.ref) { const k = im.ref._hitAt ?? -9; if (this.t - k > 0.6) { im.ref._hitAt = this.t; this.hurtPlayer((im.speed - 3) * 9); } } continue; }
-      const dmg = (im.speed - 3) * 7, mine = p.car;
-      if (mine) this.damage(mine, mine.type === 'tank' ? dmg * 0.03 : dmg, 'self');
+      // Bumps under 4 m/s (14 km/h) are free; the player's own vehicle takes a bit less.
+      const dmg = Math.max(0, im.speed - 4) * 7, mine = p.car;
+      if (mine) this.damage(mine, mine.type === 'tank' ? dmg * 0.03 : dmg * 0.8, 'self');
       if (im.ref && !im.ref.rail) {
         this.damage(im.ref, mine?.type === 'tank' ? Math.max(60, dmg * 4) : dmg, 'impact');
         if (im.speed > 6 && p.speed > 5) this.crime('ram', im.ref.x, im.ref.y);

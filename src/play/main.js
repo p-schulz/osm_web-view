@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { Viewer } from '../viewer.js';
 import { Engine } from '../engine.js';
 import { DEFAULTS } from '../generator.js';
-import { TrafficSim, VEHICLE_TYPES } from '../traffic/sim.js';
+import { TrafficSim, VEHICLE_TYPES, CAR_COLOURS } from '../traffic/sim.js';
 import { TrafficView } from '../traffic/view.js';
 import { WorldGrid } from './world.js';
 import { Player, obbPush } from './player.js';
@@ -19,7 +19,7 @@ import { districtIdAt, districtChain } from '../districts.js';
 import { NavGrid } from './nav.js';
 import { Effects } from './fx.js';
 import { Jobs } from './jobs.js';
-import { Classic } from './classic.js';
+import { Classic, maxHp } from './classic.js';
 import { TouchControls } from './touch.js';
 
 const $ = id => document.getElementById(id);
@@ -31,7 +31,7 @@ viewer.camera.up.set(0, 0, -1);     // north up on screen when looking straight 
 const tview = new TrafficView(viewer);
 // Ground ring that marks the player from above.
 const ring = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.95, 40).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({ color: 0xffb000, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }));
+  new THREE.MeshBasicMaterial({ color: 0xffb000, transparent: true, opacity: 0.85, depthWrite: false, depthTest: false, toneMapped: false }));   // seen through roofs and passages
 ring.renderOrder = 5;
 ring.visible = false;
 viewer.scene.add(ring);
@@ -41,7 +41,7 @@ const game = {
   result: null, world: null, sim: null, player: null, parked: [], leftHand: false,
   half: 300, camH: 40, zoom: 1, tilt: false, paused: false, semantic: false, running: false,
   minimap: null, mapScale: 1, last: performance.now(), time: 'day', retro: false, view: null, weatherName: 'clear',
-  money: 0, jobs: null, classic: null, nav: null, fx: null, fading: [], classicStart: false, shadows: true, touch: false, trafficR: 250,
+  money: 0, jobs: null, classic: null, nav: null, fx: null, fading: [], classicStart: false, shadows: true, touch: false, trafficR: 250, controls: 'standard',
 };
 window.__game = game;   // for automated tests
 window.__viewer = viewer;
@@ -80,6 +80,70 @@ function setTrafficRadius(R) {
   flash(R > 0 ? `Traffic simulated ${R} m around you` : 'Traffic simulated on the whole map');
 }
 
+// ---------- mouse aim (standard controls) ----------
+// Desktop: the character faces the crosshair and W A S D move on screen (north up), so
+// aiming is pointing; a click fires and the tank's turret follows. 'turn': A / D turn and
+// W / S walk, as before. Touch devices use the stick (touch.js) either way.
+const aim = { x: 0, y: 0, has: false, world: null, firing: false };
+const aimRay = new THREE.Raycaster(), aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), aimHit = new THREE.Vector3(), aimNdc = new THREE.Vector2();
+const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
+{
+  const saved = localStorage.getItem('osmControls');
+  if (saved === 'standard' || saved === 'turn') $('startControls').value = saved;
+  $('startControls').addEventListener('change', () => localStorage.setItem('osmControls', $('startControls').value));
+}
+function setControls(mode, quiet = false) {
+  game.controls = mode;
+  localStorage.setItem('osmControls', mode);
+  $('startControls').value = mode;
+  const std = mode === 'standard';
+  $('keysMove').innerHTML = std ? '<b>W A S D</b> or arrows move · <b>mouse</b> aim' : '<b>W/S</b> or <b>↑/↓</b> move · <b>A/D</b> or <b>←/→</b> turn';
+  $('keysFire').innerHTML = std ? '<b>click</b> or <b>Q</b> fire' : '<b>Q</b> fire · <b>Z/X</b> turret';
+  if (game.classic) { game.classic.aim = null; game.classic.turret = 0; }
+  updateAimUI();
+  if (!quiet) flash(std ? 'Controls: mouse aim' : 'Controls: turn and walk');
+}
+const aimOn = () => game.running && game.controls === 'standard' && !game.touch;
+function updateAimUI() {
+  const on = aimOn(), p = game.player, c = $('crosshair');
+  document.body.classList.toggle('aiming', on);
+  c.hidden = !(on && aim.has);
+  c.classList.toggle('armed', !!game.classic?.on && (p?.mode === 'foot' || p?.car?.type === 'tank'));
+  c.classList.toggle('driving', p?.mode === 'car' && p.car.type !== 'tank');
+}
+$('view').addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse') return;
+  aim.x = e.clientX; aim.y = e.clientY; aim.has = true;
+  const c = $('crosshair');
+  c.style.left = `${e.clientX}px`; c.style.top = `${e.clientY}px`;
+  if (c.hidden && aimOn()) updateAimUI();
+});
+$('view').addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') { aim.has = false; aim.firing = false; updateAimUI(); } });
+$('view').addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'mouse' || e.button !== 0 || !aimOn()) return;
+  aim.firing = true;
+  if (!game.classic?.frozen) game.classic?.fire();
+});
+window.addEventListener('pointerup', e => { if (e.button === 0) aim.firing = false; });
+$('view').addEventListener('contextmenu', e => { if (aimOn()) e.preventDefault(); });
+// The crosshair's point on a level plane at chest height.
+function updateAim(p) {
+  if (!aim.has) return;
+  const r = viewer.renderer.domElement.getBoundingClientRect();
+  aimNdc.set(((aim.x - r.left) / r.width) * 2 - 1, -((aim.y - r.top) / r.height) * 2 + 1);
+  aimRay.setFromCamera(aimNdc, viewer.camera);
+  aimPlane.constant = -(p.h + 1.0);
+  if (aimRay.ray.intersectPlane(aimPlane, aimHit)) aim.world = { x: aimHit.x, y: -aimHit.z };
+}
+function aimKeys(p) {
+  if (p.mode !== 'foot') return keys;          // vehicles drive as before
+  const k = { up: false, down: false, left: false, right: false, run: keys.run, brake: keys.brake };
+  if (aim.world && Math.hypot(aim.world.x - p.x, aim.world.y - p.y) > 0.3) { k.face = Math.atan2(aim.world.y - p.y, aim.world.x - p.x); k.snap = true; }
+  const mx = (keys.right ? 1 : 0) - (keys.left ? 1 : 0), my = (keys.up ? 1 : 0) - (keys.down ? 1 : 0);
+  if (mx || my) { const l = Math.hypot(mx, my); k.move = { x: mx / l, y: my / l }; }
+  return k;
+}
+
 // ---------- touch ----------
 // On phones and tablets: stick and buttons (see touch.js), shadows off by default and a
 // lower pixel ratio. A touch on a desktop with a touch screen turns them on too.
@@ -107,6 +171,7 @@ async function buildWorld({ raw, hasBuildings, opts, terrain, traffic, view }) {
   game.classicStart = view?.classic ?? $('startClassic').checked;
   game.shadows = view?.shadows ?? $('startShadows').checked;
   game.trafficR = +$('startTraffic').value;
+  game.controls = $('startControls').value;
   game.view = view ?? null;
   game.weatherName = view ? 'custom' : $('startWeather').value;
   setStatus('Building the world ...');
@@ -140,7 +205,7 @@ function start(result, opts, traffic) {
   game.districts = result.districts ?? null;
   game.district = null;
   tview.setGraph(result.traffic);
-  game.world = new WorldGrid(result.meshes, opts.half, result.objects);
+  game.world = new WorldGrid(result.meshes, opts.half, result.objects, result.features);
   const T = result.traffic;
   // Start on the sidewalk closest to the origin.
   let sx = 0, sy = 0, best = Infinity;
@@ -167,12 +232,14 @@ function start(result, opts, traffic) {
   game.nav = new NavGrid(game.world, { paths: T?.paths ?? [], parked: game.parked });
   game.fx = new Effects(viewer.scene);
   game.jobs = new Jobs({ game, scene: viewer.scene, flash, banner, deliverCar, districtAt: (x, y) => (game.districts ? districtIdAt(game.districts, x, y) : -1) });
-  game.classic = new Classic({ game, nav: game.nav, fx: game.fx, jobs: game.jobs, flash, banner, lanes: () => game.jobs.lanePoints() });
+  game.classic = new Classic({ game, nav: game.nav, fx: game.fx, jobs: game.jobs, flash, banner, lanes: () => game.jobs.lanePoints(), respawned: () => spawnCarNear() });
+  const starter = spawnCarNear();
   buildMinimap();
   $('start').hidden = true;
   for (const id of ['hud', 'minimap', 'keys', 'clock', 'money', 'touch']) $(id).hidden = false;
   game.running = true;
-  flash(`The phone at the booth next to you is ringing. Walk up and ${game.touch ? 'tap Answer' : 'press E to answer'}.`);
+  setControls(game.controls, true);
+  flash(`The phone at the booth next to you is ringing. Walk up and ${game.touch ? 'tap Answer' : 'press E to answer'}.${starter ? ' Your car is parked right here.' : ''}`);
   if (game.classicStart) setClassic(true);
 }
 
@@ -355,6 +422,7 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'KeyC') setColours(!game.semantic);
   else if (e.code === 'KeyM') $('minimap').hidden = !$('minimap').hidden;
   else if (e.code === 'KeyP') { game.paused = !game.paused; flash(game.paused ? 'Traffic paused' : 'Traffic running'); }
+  else if (e.code === 'KeyL') setControls(game.controls === 'standard' ? 'turn' : 'standard');
   else if (e.code === 'KeyY') setTrafficRadius(TRAFFIC_R[(TRAFFIC_R.indexOf(game.trafficR) + 1) % TRAFFIC_R.length]);
   else if (e.code === 'KeyH') $('keys').hidden = !$('keys').hidden;
   else if (e.code === 'KeyN') {
@@ -428,7 +496,7 @@ function toggleVehicle() {
     const fromTraffic = !game.parked.includes(v);
     if (!fromTraffic) game.parked.splice(game.parked.indexOf(v), 1);
     else game.sim.removeVehicle(v);
-    v.out = 0; v.brake = 0; v.lightsOff = false;
+    v.out = 0; v.brake = 0; v.lightsOff = false; v.used = true;
     p.enter(v);
     if (v.type !== 'tank') flash(`Driving a ${v.police ? 'police car' : v.type}.`);
     game.classic?.entered(v, fromTraffic);
@@ -441,6 +509,58 @@ function toggleVehicle() {
     car.loose = car.type !== 'tank';
     game.parked.push(car);
   }
+}
+
+// A car parked right next to the player, at the start and after every respawn, so the first
+// trip needs no long walk: a level spot 3-11 m away, clear of buildings, stairs, water and
+// other vehicles, off the traffic lanes where there is one, lined up with the nearest street.
+// The previous one goes if it was never driven.
+let carSeq = 0;
+function spawnCarNear() {
+  const p = game.player, w = game.world;
+  if (!p || !w || p.mode !== 'foot') return null;
+  game.parked = game.parked.filter(v => !(v.starter && !v.used));
+  const type = Math.random() < 0.8 ? 'car' : 'van', ty = VEHICLE_TYPES[type];
+  const L = (ty.L[0] + ty.L[1]) / 2, W = ty.W;
+  const others = [...game.parked, ...(game.sim?.vehicles ?? []), ...(game.classic?.police ?? []).map(u => u.car)];
+  const booth = game.jobs?.obstacle();
+  const fits = (x, y, yaw) => {
+    const h0 = w.height(x, y, p.h, 1.0);
+    if (Number.isNaN(h0) || Math.abs(h0 - p.h) > 1.2) return null;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    for (let a = -L / 2; a <= L / 2 + 1e-6; a += L / 4) for (let b = -W / 2; b <= W / 2 + 1e-6; b += W / 2) {
+      const px = x + a * c - b * s, py = y + a * s + b * c, h = w.height(px, py, h0, 0.6);
+      if (Number.isNaN(h) || Math.abs(h - h0) > 0.35 || w.blockedCar(px, py, h0)) return null;
+    }
+    const me = { x, y, yaw, L: L + 0.8, W: W + 0.8 };
+    for (const o of others) if (Math.abs(o.x - x) < 12 && Math.abs(o.y - y) < 12 && obbPush(me, o)) return null;
+    if (booth && obbPush(me, booth)) return null;
+    if (distToVehicle(p.x, p.y, { x, y, yaw, L, W }) < 1.0) return null;
+    return h0;
+  };
+  let spot = null;
+  // Not in front of the player (the first steps stay free), off the lanes; then less picky.
+  search: for (const [offLane, notAhead] of [[true, true], [false, true], [false, false]]) {
+    for (const r of [3, 4, 5.5, 7, 9, 11]) for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * 2 * Math.PI, x = p.x + Math.cos(a) * r, y = p.y + Math.sin(a) * r;
+      if (notAhead && Math.abs(wrapA(a - p.yaw)) < 1.0) continue;
+      const lane = game.jobs?.nearLane(x, y, 15);
+      if (offLane && lane && Math.hypot(lane.x - x, lane.y - y) < 2.6) continue;
+      for (const yaw of lane ? [lane.yaw, lane.yaw + Math.PI] : [p.yaw, p.yaw + Math.PI / 2]) {
+        const h = fits(x, y, yaw);
+        if (h != null) { spot = { x, y, h, yaw }; break search; }
+      }
+    }
+  }
+  if (!spot) return null;
+  const { x, y, h, yaw } = spot;
+  const car = {
+    id: -2000 - carSeq++, type, ty, L, W, H: ty.H, color: CAR_COLOURS[Math.floor(Math.random() * CAR_COLOURS.length)],
+    x, y, h, yaw, px: x, py: y, ph: h, pyaw: yaw, pitch: 0, ppitch: 0, v: 0, a: 0, out: 0, brake: 0,
+    lightsOff: true, curb: false, loose: true, starter: true,
+  };
+  game.parked.push(car);
+  return car;
 }
 
 // ---------- frame ----------
@@ -469,7 +589,18 @@ viewer.onTick = () => {
   const others = boxesNear(p.x, p.y, 25, p.car);
   // Substeps keep collisions solid at low frame rates.
   const steps = Math.ceil(dt / 0.02);
-  const input = touch.on ? touch.input(p, keys, dt) : keys;
+  const std = aimOn();
+  if (std) updateAim(p);
+  const input = touch.on ? touch.input(p, keys, dt) : std ? aimKeys(p) : keys;
+  if (std) {
+    C.aim = aim.has ? aim.world : null;
+    if (aim.firing && !C.frozen) C.fire();                 // held: the weapon's cooldown sets the rate
+    // The tank's turret turns toward the crosshair.
+    if (p.mode === 'car' && p.car.type === 'tank' && aim.world) {
+      const err = wrapA(Math.atan2(aim.world.y - p.car.y, aim.world.x - p.car.x) - p.car.yaw - (p.car.turretYaw ?? 0));
+      C.turret = Math.abs(err) < 0.02 ? 0 : Math.max(-1, Math.min(1, err / (1.6 * Math.max(dt, 1e-3))));
+    }
+  }
   for (let i = 0; i < steps; i++) p.update(dt / steps, C.frozen ? NO_KEYS : input, others);
   if (sim) {
     sim.external = [p.obstacle(), ...game.parked.filter(v => !v.curb).map(asBox), ...C.police.map(u => asBox(u.car))];
@@ -565,6 +696,7 @@ function updateHud() {
   const now = performance.now();
   if (now - hudAt < 100) return;
   hudAt = now;
+  if (aimOn()) updateAimUI();
   const W = viewer.weather;
   $('clockTime').textContent = formatClock(viewer.clock.hour);
   $('clockWx').textContent = W.rain > 0.6 ? 'heavy rain' : W.rain > 0.02 ? 'rain' : W.fog > 0.3 ? 'fog' : W.puddles > 0.01 ? 'wet' : '';
@@ -599,7 +731,7 @@ function updateHud() {
     $('healthBar').className = C.health < 30 ? 'low' : '';
     const car = p.mode === 'car' ? p.car : null;
     $('carHp').hidden = !car;
-    if (car) { const hp = Math.max(0, C.hpOf(car)) / (car.police ? 140 : { car: 100, van: 130, bus: 220, truck: 220, tank: 2500 }[car.type] ?? 100); $('carHpBar').style.width = `${Math.round(hp * 100)}%`; }
+    if (car) { const hp = Math.max(0, C.hpOf(car)) / maxHp(car); $('carHpBar').style.width = `${Math.round(hp * 100)}%`; }
   }
 }
 
@@ -638,7 +770,7 @@ function buildMinimap() {
   // Buildings from the blocking grid.
   const n = world.n, img = ctx.createImageData(n, n);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const o = ((n - 1 - j) * n + i) * 4, b = world.block[j * n + i] > -Infinity;
+    const o = ((n - 1 - j) * n + i) * 4, b = world.block[j * n + i] > -Infinity || world.ovTop[j * n + i] > -Infinity;
     img.data[o] = b ? 92 : 0; img.data[o + 1] = b ? 92 : 0; img.data[o + 2] = b ? 98 : 0; img.data[o + 3] = b ? 255 : 0;
   }
   const tmp = document.createElement('canvas');

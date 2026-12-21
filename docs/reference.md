@@ -642,8 +642,10 @@ the generator page, or K in the game; `src/play/classic.js`). Police, heat, a pi
 - **Pistol** (Q, on foot): 30 m, auto-aim within 12° of where you face, stopped by buildings,
   a tracer and a muzzle flash. Pedestrians and officers hit fall over and fade after a few
   seconds; there is no blood. Vehicles take 22 points per hit.
-- **Damage.** Vehicles have hit points (car 100, van 130, bus and truck 220, police 140,
-  tank 2,500). Collisions above 3 m/s damage both sides. At zero a vehicle burns for 2 s (4 s
+- **Damage.** Vehicles have hit points (car 260, van 320, bus and truck 520, police 340,
+  tank 2,500). Collisions above 4 m/s (14 km/h) damage both sides, 7 per m/s above that, the
+  vehicle you drive taking 80 % of it: a car survives about four crashes at 50 km/h or ten at
+  30 km/h, or a dozen pistol rounds; a tank shell still destroys it. At zero a vehicle burns for 2 s (4 s
   with you in it: get out) and explodes: a fireball, smoke, a 6 m blast that knocks people
   down and damages vehicles, and a smoking wreck that stays. Wrecked traffic leaves the
   simulation. In classic mode a car hitting a pedestrian above 4 m/s knocks them down instead
@@ -672,6 +674,24 @@ within the view radius plus 25 m. On the Stuttgart map (1.9 km square, 1.95 M tr
 takes a frame from 4.5 M triangles to about 0.15–0.2 M with shadows and 0.08 M without.
 `play.html?chunk=0` draws whole meshes for comparison; `?chunk=N` sets the tile size. The
 generator page keeps whole meshes for its overview, picking and exports.
+
+**Controls.** *Mouse aim* (the default on desktop): the character always faces the crosshair,
+W A S D move up, left, down and right on screen whichever way it faces, a click fires (held:
+repeats) and the shot goes to what is under the crosshair; in the tank the turret turns
+toward it. *Turn and walk*: A / D turn, W / S walk, Z / X turn the turret. Vehicles steer
+with W A S D in both. The choice is on the start screen and on L, and kept between visits.
+Phones and tablets use the touch stick.
+
+**A car next to you.** At the start and after every respawn a car (or van) is parked 3–11 m
+away: on level ground clear of buildings, stairs, water and other vehicles, off the traffic
+lanes and not straight ahead where possible, lined up with the nearest street. One that was
+never driven is moved, not duplicated.
+
+**Under buildings.** What has no ground floor does not block the ground: canopies
+(`building=roof`, carports), raised parts (`min_height`, `building:min_level`) and buildings over
+a passage way (`tunnel=building_passage`, `covered=yes`, about 3 m clearance). They block only
+what reaches into them, so people and cars pass beneath (a vehicle by its height), and their
+roofs stay walkable. The player's ring shows through roofs.
 
 **Traffic around the player.** Free roam simulates vehicles and pedestrians only within a
 radius of the view: 250 m by default, set on the start screen or with Y (150, 250, 400, 600 m

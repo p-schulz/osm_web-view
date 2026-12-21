@@ -78,13 +78,17 @@ export class Player {
 
   walk(dt, keys, others) {
     if (keys.face != null) {
-      // Touch stick: turn quickly toward the pointed direction.
+      // Touch stick: turn quickly toward the pointed direction; mouse aim (snap): face it.
       const e = Math.atan2(Math.sin(keys.face - this.yaw), Math.cos(keys.face - this.yaw));
-      this.yaw += Math.sign(e) * Math.min(Math.abs(e), 10 * dt);
+      this.yaw += keys.snap ? e : Math.sign(e) * Math.min(Math.abs(e), 10 * dt);
     } else this.yaw += ((keys.left ? 1 : 0) - (keys.right ? 1 : 0)) * FOOT.turn * dt;
-    const target = keys.up ? (keys.run ? FOOT.run : FOOT.walk) : keys.down ? -FOOT.back : 0;
+    // keys.move (mouse aim): walk that way, whichever way the walker faces (strafing).
+    const target = keys.move ? (keys.run ? FOOT.run : FOOT.walk) : keys.up ? (keys.run ? FOOT.run : FOOT.walk) : keys.down ? -FOOT.back : 0;
     this.v += Math.sign(target - this.v) * Math.min(Math.abs(target - this.v), (this.air ? 3 : 12) * dt);
-    const dx = Math.cos(this.yaw) * this.v * dt, dy = Math.sin(this.yaw) * this.v * dt;
+    if (keys.move) this.mdir = Math.atan2(keys.move.y, keys.move.x);
+    else if (keys.up || keys.down || Math.abs(this.v) < 0.05) this.mdir = null;
+    const dir = this.mdir ?? this.yaw;
+    const dx = Math.cos(dir) * this.v * dt, dy = Math.sin(dir) * this.v * dt;
     // Slide along building walls: try the full step, then each axis. Steps up to 1 m are
     // climbed; any drop is allowed (you fall); in the air only walls stop you.
     const ok = (x, y) => {
@@ -152,7 +156,7 @@ export class Player {
     const hit = (px, py, yaw) => {
       const cx = Math.cos(yaw), cy = Math.sin(yaw), l = c.L / 2, w = c.W / 2;
       for (const [a, b] of [[l, w], [l, -w], [-l, w], [-l, -w], [l, 0], [-l, 0], [0, w], [0, -w]]) {
-        if (this.world.blockedCar(px + a * cx - b * cy, py + a * cy + b * cx, this.h)) return true;
+        if (this.world.blockedCar(px + a * cx - b * cy, py + a * cy + b * cx, this.h, c.H ?? 2)) return true;
       }
       return false;
     };

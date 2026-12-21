@@ -35,7 +35,8 @@ No build step; three.js and earcut are vendored.
 - Retro pixel style
 
 **Free roam**
-- Walk, jump, climb roof stairs, take over and drive any vehicle
+- Walk, jump, climb roof stairs, take over and drive any vehicle; a car waits next to you at the start
+- Mouse aim on desktop, touch controls on phones
 - Top-down camera, minimap, district names
 - Phone-booth jobs
 - Classic mode: heat, police, weapons and a tank
@@ -82,13 +83,14 @@ start screen.
 
 | Key | Action |
 | --- | --- |
-| W A S D / arrows | move, steer |
+| W A S D / arrows | move (mouse aim: on screen; turn and walk: A / D turn), steer |
+| Mouse, click | aim (the character faces the crosshair), fire; the tank's turret follows |
 | Shift | run |
 | Space | jump / handbrake |
 | E | enter or leave a vehicle, answer the phone |
 | K | classic mode |
 | Q | fire (classic mode) |
-| Z / X | turn the tank turret |
+| Z / X | turn the tank turret (turn and walk) |
 | O | shadows |
 | T, + / − | tilt, zoom |
 | N, , / . | time of day |
@@ -96,6 +98,7 @@ start screen.
 | R | retro style |
 | M, P, H | map, pause traffic, help |
 | Y | traffic radius (150, 250, 400, 600 m, whole map) |
+| L | controls: mouse aim / turn and walk |
 
 On phones and tablets: a stick on the left points where to walk or drive (a full push runs;
 pointing behind a slow vehicle reverses), with Use, Jump / Brake, Fire and turret buttons on

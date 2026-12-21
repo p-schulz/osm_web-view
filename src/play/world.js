@@ -2,21 +2,27 @@
 // Two height layers per cell (lowest and highest walkable surface) keep bridges and the
 // roads beneath them apart: a query picks the layer closest to the current height.
 // Building roofs are walkable from above (the walls block from below), and roof stairs are
-// walkable on foot only (footOnly; vehicles treat them as solid).
+// walkable on foot only (footOnly; vehicles treat them as solid). What has no ground floor
+// (canopies, raised building parts, buildings over a passage way) is overhead: it blocks only
+// what reaches up into it (ovLow..ovTop), so people and cars pass beneath.
 
 const WALKABLE = new Set(['road', 'junction', 'parking', 'sidewalk', 'path', 'cycleway', 'bus_lane',
   'pedestrian_area', 'island', 'ground', 'crossing', 'landcover', 'parking_lot', 'landuse', 'landuse_paved']);
 const SOLID = 1e6;   // block height of obstacles that stop everything (trunks, posts, walls)
 
 export class WorldGrid {
-  constructor(meshes, half, objects = null) {
+  constructor(meshes, half, objects = null, features = null) {
     this.half = half;
+    this.features = features;
     this.cell = Math.max(1, half / 1000);   // 1 m cells up to 2 × 2 km
     this.n = Math.ceil((2 * half) / this.cell) + 1;
     const N = this.n * this.n;
     this.top = new Float32Array(N).fill(NaN);
     this.low = new Float32Array(N).fill(NaN);
     this.block = new Float32Array(N).fill(-Infinity);
+    this.ovLow = new Float32Array(N).fill(Infinity);
+    this.ovTop = new Float32Array(N).fill(-Infinity);
+    this.pass = new Uint8Array(N);      // under a passage way (tunnel=building_passage, covered=yes)
     this.water = new Float32Array(N).fill(NaN);
     this.paved = new Uint8Array(N);
     this.footOnly = new Uint8Array(N);
@@ -27,6 +33,15 @@ export class WorldGrid {
       else if (m.group === 'water') this.raster(m, 'water');
     }
     this.finishStairs();
+    // Buildings over a passage way: overhead with about 3 m of clearance above the way.
+    for (let k = 0; k < N; k++) {
+      if (!this.pass[k] || !(this.block[k] > -Infinity) || this.block[k] >= SOLID) continue;
+      const g = Number.isNaN(this.low[k]) ? this.top[k] : this.low[k];
+      if (Number.isNaN(g)) continue;
+      this.ovTop[k] = Math.max(this.ovTop[k], this.block[k]);
+      this.ovLow[k] = Math.min(this.ovLow[k], g + 3);
+      this.block[k] = -Infinity;
+    }
     // Water without a deck above it (bridges keep their surface) is out of bounds.
     for (let k = 0; k < N; k++) if (!Number.isNaN(this.water[k]) && !this.paved[k] && !this.footOnly[k] && !(this.top[k] > this.water[k] + 0.5)) this.block[k] = SOLID;
     if (objects) this.addObjects(objects);
@@ -98,8 +113,11 @@ export class WorldGrid {
 
   // Upward-facing triangles; positions are three.js coordinates (x, h, -y).
   raster(m, walk) {
-    const P = m.positions, I = m.indices, c = this.cell, h0 = this.half, n = this.n;
+    const P = m.positions, I = m.indices, c = this.cell, h0 = this.half, n = this.n, tf = m.triFeature, F = this.features;
     for (let t = 0; t < I.length; t += 3) {
+      const f = tf && F ? F[tf[t / 3]] : null;
+      const under = walk === false && f?.under != null ? f.under : null;
+      const passage = !!walk && walk !== 'water' && !!f?.tags && (f.tags.tunnel === 'building_passage' || f.tags.covered === 'yes');
       const a = I[t] * 3, b = I[t + 1] * 3, d = I[t + 2] * 3;
       const ax = P[a], ay = -P[a + 2], ah = P[a + 1];
       const bx = P[b], by = -P[b + 2], bh = P[b + 1];
@@ -126,8 +144,12 @@ export class WorldGrid {
           else if (walk) {
             if (walk === 'paved') this.paved[k] = 1;
             if (walk === 'stairs') this.footOnly[k] = 1;
+            if (passage) this.pass[k] = 1;
             if (!(h <= this.top[k])) this.top[k] = h;
             if (!(h >= this.low[k])) this.low[k] = h;
+          } else if (under != null) {
+            if (h > this.ovTop[k]) this.ovTop[k] = h;
+            if (under < this.ovLow[k]) this.ovLow[k] = under;
           } else if (h > this.block[k]) this.block[k] = h;
         }
       }
@@ -168,14 +190,15 @@ export class WorldGrid {
 
   // Inside a building or against a wall (the obstacle is clearly above the feet; parapets
   // of 0.7 m can be stepped over).
-  blocked(x, y, h) {
+  // head: the height the body reaches above h (overhead things lower than that block).
+  blocked(x, y, h, head = 1.9) {
     if (Math.abs(x) > this.half - 0.5 || Math.abs(y) > this.half - 0.5) return true;
     const k = this.idx(x, y);
-    return k >= 0 && this.block[k] > h + 0.8;
+    return k >= 0 && (this.block[k] > h + 0.8 || (this.ovTop[k] > h + 0.8 && this.ovLow[k] < h + head));
   }
-  // For vehicles: also stairs above the wheels.
-  blockedCar(x, y, h) {
-    if (this.blocked(x, y, h)) return true;
+  // For vehicles (H: their height): also stairs above the wheels.
+  blockedCar(x, y, h, H = 2.0) {
+    if (this.blocked(x, y, h, H + 0.2)) return true;
     const k = this.idx(x, y);
     return k >= 0 && this.footOnly[k] === 1 && this.top[k] > h + 0.4;
   }

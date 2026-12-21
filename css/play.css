@@ -124,3 +124,14 @@ body.touch #minimap { pointer-events: none; width: 112px; height: 112px; right: 
 }
 body.touch #speed { font-size: 28px; }
 body.touch #district b { font-size: 24px; }
+
+/* ---------- mouse aim ---------- */
+#crosshair { position: fixed; width: 30px; height: 30px; margin: -15px 0 0 -15px; pointer-events: none; border: 2px solid rgba(255, 255, 255, 0.9); border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(0, 0, 0, 0.55); }
+#crosshair::before, #crosshair::after { content: ''; position: absolute; left: 50%; top: 50%; background: rgba(255, 255, 255, 0.95); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); }
+#crosshair::before { width: 2px; height: 10px; margin: -5px 0 0 -1px; }
+#crosshair::after { width: 10px; height: 2px; margin: -1px 0 0 -5px; }
+#crosshair.armed { border-color: #ff6a5a; }
+#crosshair.driving { opacity: 0.35; }
+body.aiming #view { cursor: none; }
+body.touch #crosshair { display: none !important; }

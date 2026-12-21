@@ -373,6 +373,8 @@ function emitOne(ms, fp, spec, o, feat, groundAt, counts) {
     kind: 'building', cls: spec.type, wayIds: fp.osm.type === 'way' ? [fp.osm.id] : [], relationIds: fp.osm.type === 'relation' ? [fp.osm.id] : [],
     tags: fp.tags, height: +(top + roofH - Math.max(base, gMin)).toFixed(2), roof: planes ? spec.shape : 'flat', estimated: spec.estimated, part: fp.part,
     landuse: fp.landuse ?? undefined,
+    // Underside height of what has no ground floor (canopies, raised parts): free roam walks under it.
+    under: spec.canopy ? +(top - 0.3).toFixed(2) : spec.minH > 0 ? +base.toFixed(2) : undefined,
   });
   const facade = facadeFor(spec, fp);
   const wallBuf = ms.get('building', facade);

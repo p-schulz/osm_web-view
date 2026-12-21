@@ -378,7 +378,7 @@ function landscapeChecks(c, out, net) {
   }
 
   // Free-roam collision grid: pond and tree trunks block, roads and the playground do not.
-  const W = new WorldGrid(out.meshes, c.half, out.objects);
+  const W = new WorldGrid(out.meshes, c.half, out.objects, out.features);
   const at = (x, y) => W.height(x, y, 0, 50);
   check(W.blocked(-192.5, 113, at(-192.5, 113)), 'pond not blocked');
   if (!net.terrain) check(W.blocked(-292, -260, at(-292, -260)), 'sea not blocked');
@@ -391,7 +391,7 @@ function landscapeChecks(c, out, net) {
 // it started; walking off a roof falls to the ground and reports the drop.
 function stairChecks(c, out) {
   const S = out.objects.stairs;
-  const W = new WorldGrid(out.meshes, c.half, out.objects);
+  const W = new WorldGrid(out.meshes, c.half, out.objects, out.features);
   let climbed = 0, fallOk = null, steps = 0;
   const list = S;
   const walkTo = (p, tgt, maxT) => {
@@ -612,6 +612,26 @@ function trafficChecks(c, out) {
   check(Math.abs(s.azimuth % 360) < 0.5 && Math.abs(t.rise - 3.97) < 0.1 && sunTimes(78, d) === null, 'sun south / polar');
   check(presetHour('dusk', 48.14, d) > 19 && presetHour('dawn', 48.14, d) < 5, 'preset hours');
 }
+// Overhead buildings in the free-roam grid: a raised part (underside 4 m, roof 8 m) blocks
+// what reaches into 4..8 m only; a building over a passage way leaves ~3 m clearance.
+{
+  const sq = (h, x0, y0, s) => ({ positions: new Float32Array([x0, h, -y0, x0 + s, h, -y0, x0 + s, h, -(y0 + s), x0, h, -(y0 + s)]), indices: new Uint32Array([0, 1, 2, 0, 2, 3]) });
+  const ground = { group: 'ground', ...sq(0, -40, -40, 80), triFeature: new Int32Array([0, 0]) };
+  const raised = { group: 'building', ...sq(8, -5, -5, 10), triFeature: new Int32Array([1, 1]) };
+  const solid = { group: 'building', ...sq(10, 15, -5, 10), triFeature: new Int32Array([2, 2]) };
+  const road = { group: 'road', ...sq(0, -30, 15, 60), triFeature: new Int32Array([3, 3]) };
+  const over = { group: 'building', ...sq(12, -10, 10, 10), triFeature: new Int32Array([4, 4]) };
+  const feats = [{ kind: 'ground' }, { kind: 'building', under: 4 }, { kind: 'building' }, { kind: 'road', tags: { highway: 'service', tunnel: 'building_passage' } }, { kind: 'building' }];
+  const W = new WorldGrid([ground, road, raised, solid, over], 50, null, feats);
+  const r = {
+    under: !W.blocked(0, 0, 0), inside: W.blocked(0, 0, 5), onTop: !W.blocked(0, 0, 8), tall: W.blockedCar(0, 0, 0, 3.9), car: !W.blockedCar(0, 0, 0, 1.5),
+    solid: W.blocked(20, 0, 0), passage: !W.blocked(-5, 20, 0) && !W.blockedCar(-5, 20, 0, 1.6), passBus: W.blockedCar(-5, 20, 0, 3.2),
+    old: new WorldGrid([ground, road, raised, solid, over], 50, null).blocked(0, 0, 0),
+  };
+  check(Object.values(r).every(Boolean), `overhead buildings in the walk grid ${JSON.stringify(r)}`);
+  console.log(`overhead: walk and drive under a raised part and through a passage, blocked inside them ${JSON.stringify(r)}`);
+}
+
 // Default start map: the square that covers a file's full <bounds> (or all nodes without bounds).
 {
   const wo = fileExtent(readFileSync(fx('West-Oakland.osm'), 'utf8'));

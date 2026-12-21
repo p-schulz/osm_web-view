@@ -173,11 +173,16 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   console.log(`clock: night preset ${look.clock}, wet ${look.wet.toFixed(2)}, puddles ${look.puddles.toFixed(3)}, ${dist.labels} district labels`);
 
   // Free roam: handoff to a new tab, walk, take over a car, drive, get out.
+  // The keyboard checks below drive with turn-and-walk controls; mouse aim is checked after them.
+  await page.evaluate(() => localStorage.setItem('osmControls', 'turn'));
   const [play] = await Promise.all([page.waitForEvent('popup'), page.click('#btn-play')]);
   play.on('pageerror', e => errors.push('play: ' + e.message));
   await play.waitForFunction(() => window.__game?.running, null, { timeout: 60000 });
-  const pst = () => play.evaluate(() => { const p = window.__game.player; return { mode: p.mode, x: p.x, y: p.y, speed: p.speed, parked: window.__game.parked.filter(v => !v.curb).length, curb: window.__game.parked.filter(v => v.curb).length }; });
+  const pst = () => play.evaluate(() => { const p = window.__game.player; return { mode: p.mode, x: p.x, y: p.y, speed: p.speed, parked: window.__game.parked.filter(v => !v.curb && !v.starter).length, curb: window.__game.parked.filter(v => v.curb).length }; });
   const p0 = await pst();
+  const starterAt = () => play.evaluate(() => { const g = window.__game, q = g.player; return g.parked.filter(v => v.starter && !v.used).map(v => +Math.hypot(v.x - q.x, v.y - q.y).toFixed(1)); });
+  const st0 = await starterAt();
+  ok(st0.length === 1 && st0[0] >= 2 && st0[0] < 12, `a car parked next to the player at the start ${JSON.stringify(st0)}`);
   // Hold W until the walker has moved (software rendering can run at about 1 frame/s).
   await play.keyboard.down('KeyW');
   await play.waitForFunction(([x, y]) => { const p = window.__game.player; return Math.hypot(p.x - x, p.y - y) > 0.5; }, [p0.x, p0.y], { timeout: 20000 }).catch(() => {});
@@ -203,9 +208,10 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   ok(p3.mode === 'foot' && p3.parked === 1, `got out ${JSON.stringify(p3)}`);
   // A car parked at the curb by the generator can be taken over too; its static mesh is hidden.
   const curb = await play.evaluate(() => {
-    const g = window.__game, p = g.player, v = g.parked.find(c => c.curb);
+    const g = window.__game, p = g.player, v = g.parked.find(c => c.curb && !g.parked.some(o => o.starter && Math.hypot(o.x - c.x, o.y - c.y) < 9));
     if (!v) return null;
     p.x = v.x - Math.sin(v.yaw) * (v.W / 2 + 0.6); p.y = v.y + Math.cos(v.yaw) * (v.W / 2 + 0.6); p.h = v.h;
+    for (const u of [...g.sim.vehicles]) if (Math.hypot(u.x - p.x, u.y - p.y) < 8) g.sim.removeVehicle(u);   // no passing car within reach
     return { n: g.parked.filter(c => c.curb).length, hidden: !window.__viewer.groups.get('car')?.visible };
   });
   await play.keyboard.press('KeyE');
@@ -276,6 +282,20 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   await play.waitForFunction(() => !window.__game.classic.down, null, { timeout: 30000 }).catch(() => {});
   const back = await play.evaluate(() => { const g = window.__game, b = g.jobs.boothPos, p = g.player; return { heat: g.classic.heat, units: g.classic.police.length, d: Math.hypot(p.x - b.x, p.y - b.y), arrests: g.classic.stats.arrests }; });
   ok(back.heat === 0 && back.units === 0 && back.d < 4 && back.arrests === 1, `arrest and respawn ${JSON.stringify(back)}`);
+  const st1 = await starterAt();
+  ok(st1.length === 1 && st1[0] < 12, `a car next to the player after the respawn ${JSON.stringify(st1)}`);
+  // Durability: a car burns on the 5th crash at 50 km/h and the 11th at 30 km/h.
+  const crashes = await play.evaluate(() => {
+    const g = window.__game, C = g.classic, out = {};
+    for (const kmh of [30, 50]) {
+      const car = { type: 'car', x: 0, y: 0 }; let n = 0;
+      while (!car.burn && n < 30) { n++; C.damage(car, Math.max(0, kmh / 3.6 - 4) * 7 * 0.8, 'self'); }
+      C.burning.splice(C.burning.indexOf(car), 1);
+      out[kmh] = n;
+    }
+    return out;
+  });
+  ok(crashes[30] === 11 && crashes[50] === 5, `crashes until a car burns ${JSON.stringify(crashes)}`);
   // The tank: get in (heat 3), turn the turret, fire the gun.
   await play.evaluate(() => { const g = window.__game, t = g.classic.tank, p = g.player; if (!t) return; p.x = t.x - Math.sin(t.yaw) * (t.W / 2 + 0.6); p.y = t.y + Math.cos(t.yaw) * (t.W / 2 + 0.6); p.h = t.h; });
   await play.keyboard.press('KeyE');
@@ -314,6 +334,45 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   const onRoof = await play.evaluate(() => ({ h: window.__game.player.h, air: window.__game.player.air }));
   ok(roof && roof.n >= 1 && !onRoof.air && onRoof.h > roof.roof - 0.3 && onRoof.h < roof.roof + 0.8, `onto the roof from the stairs ${JSON.stringify([roof, onRoof])}`);
   console.log(`jobs and classic mode: earned $${paid.money}, tank at ${cl.tank?.where} (${cl.tank?.x}, ${cl.tank?.y}), ${pol.units} police unit(s), ${ring.rail} trains/trams running; ${roof?.n} roof stairs, on a roof at ${onRoof.h.toFixed(1)} m`);
+  // Mouse aim (L): the walker faces the crosshair, W walks north (screen up) while still
+  // facing it, and a click fires.
+  // A sidewalk spot away from the booth with free ground to the north.
+  await play.evaluate(() => {
+    const g = window.__game, q = g.player, b = g.jobs.boothPos, N = g.result.traffic.ped.nodes;
+    g.parked = g.parked.filter(v => !v.starter);
+    if (q.mode === 'car') { q.mode = 'foot'; q.car = null; }
+    for (let i = 0; i < N.length; i += 3) {
+      const x = N[i], y = N[i + 1], h = N[i + 2];
+      if (Math.hypot(x - b.x, y - b.y) < 15 || [0.5, 1, 1.5, 2, 2.5].some(d => g.world.blocked(x, y + d, h) || g.world.blocked(x + 0.4, y + d, h) || g.world.blocked(x - 0.4, y + d, h))) continue;
+      if ([...g.parked, ...g.sim.vehicles].some(v => Math.hypot(v.x - x, v.y - y) < 8)) continue;
+      q.x = x; q.y = y; q.h = h; break;
+    }
+    q.air = false; q.vx = q.vy = 0; q.v = 0;
+  });
+  await play.keyboard.press('KeyL');
+  await play.waitForTimeout(400);
+  const east = await play.evaluate(() => {
+    const g = window.__game, q = g.player, v = new window.__viewer.camera.position.constructor(q.x + 6, q.h + 1, -q.y).project(window.__viewer.camera);
+    const r = window.__viewer.renderer.domElement.getBoundingClientRect();
+    return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height, controls: g.controls };
+  });
+  await play.mouse.move(east.x, east.y);
+  await play.waitForTimeout(300);
+  const a0 = await play.evaluate(() => { const q = window.__game.player; return { x: q.x, y: q.y, yaw: q.yaw, cross: !document.querySelector('#crosshair').hidden, cursor: getComputedStyle(document.querySelector('#view')).cursor }; });
+  const north = true, key = 'KeyW';
+  await play.keyboard.down(key);
+  await play.waitForFunction(y0 => window.__game.player.y - y0 > 0.8, a0.y, { timeout: 30000 }).catch(() => {});
+  await play.keyboard.up(key);
+  await play.waitForTimeout(200);
+  const a1 = await play.evaluate(() => { const g = window.__game, q = g.player; return { x: q.x, y: q.y, yaw: q.yaw, h: +q.h.toFixed(2), wallN: [0.5, 1, 1.5].map(d => g.world.blocked(q.x, q.y + d, q.h)), near: [...g.parked, ...g.sim.vehicles].filter(v => Math.hypot(v.x - q.x, v.y - q.y) < 5).map(v => [v.type, +v.x.toFixed(1), +v.y.toFixed(1)]), frozen: g.classic.frozen }; });
+  if (!(await play.evaluate(() => window.__game.classic.on))) await play.keyboard.press('KeyK');
+  await play.evaluate(() => { window.__game.classic.cool = 0; });
+  const shots0 = await play.evaluate(() => window.__game.classic.stats.shots);
+  await play.mouse.down(); await play.waitForTimeout(120); await play.mouse.up();
+  const shots1 = await play.evaluate(() => window.__game.classic.stats.shots);
+  ok(east.controls === 'standard' && a0.cross && a0.cursor === 'none' && Math.abs(a0.yaw) < 0.15, `mouse aim faces the crosshair ${JSON.stringify([east, a0])}`);
+  ok(a1.y - a0.y > 0.4 && Math.abs(a1.x - a0.x) < 0.3 && Math.abs(a1.yaw) < 0.2 && shots1 > shots0, `mouse aim: ${key} strafes, click fires ${JSON.stringify([a0, a1, shots0, shots1])}`);
+  console.log(`mouse aim: faces the crosshair (yaw ${a0.yaw.toFixed(2)}), walked ${(a1.y - a0.y).toFixed(1)} m ${north ? 'north' : 'south'} while facing east, ${shots1 - shots0} shot by click`);
   await play.close();
 
   // Default start map: play.html offers osm-files/map.osm and plays it over its full <bounds>,
