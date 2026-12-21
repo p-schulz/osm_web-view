@@ -160,6 +160,7 @@ const coarse = matchMedia('(pointer: coarse)').matches;
 if (coarse) {
   touch.enable();
   $('startShadows').checked = false;
+  $('startGlow').checked = false;
   viewer.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 }
 window.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') touch.enable(); }, { capture: true });
@@ -168,6 +169,7 @@ window.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') tou
 async function buildWorld({ raw, hasBuildings, opts, terrain, traffic, view }) {
   game.time = view?.time ?? $('startTime').value;
   game.retro = view?.retro ?? $('startRetro').checked;
+  game.glow = view?.glow ?? $('startGlow').checked;
   game.classicStart = view?.classic ?? $('startClassic').checked;
   game.shadows = view?.shadows ?? $('startShadows').checked;
   game.trafficR = +$('startTraffic').value;
@@ -188,6 +190,8 @@ function start(result, opts, traffic) {
   // Tiles of CHUNK metres: only those near the camera and the sun's shadow box are drawn.
   viewer.setChunking(opts.half > CHUNK ? CHUNK : 0);
   viewer.setResult(result, opts.half);
+  // Real light from the nearest street lamps and the player's headlights (fewer on phones).
+  viewer.setDynamicLights(game.touch ? 2 : 8);
   viewer.setColorMode(game.semantic ? 'semantic' : 'realistic');
   // Sun shadows around the player (buildings, trees, vehicles); O switches them off.
   setShadows(game.shadows, true);
@@ -433,6 +437,7 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'Comma' || e.code === 'Period') viewer.animateTo(viewer.clock.hour + (e.code === 'Comma' ? -1 : 1), { dur: 0.8, dir: 'shortest' });
   else if (e.code === 'KeyG') { const i = WEATHER_ORDER.indexOf(game.weatherName); setWeatherPreset(WEATHER_ORDER[(i + 1) % WEATHER_ORDER.length]); }
   else if (e.code === 'KeyR') { game.retro = !game.retro; applyLook(); flash(game.retro ? 'Retro pixel style' : 'Standard style'); }
+  else if (e.code === 'KeyB') { game.glow = !game.glow; applyLook(); flash(game.glow ? 'Glow on' : 'Glow off'); }
   else if (e.code === 'KeyV') { game.hideTrees = !game.hideTrees; viewer.setGroupVisible('vegetation', !game.hideTrees); flash(game.hideTrees ? 'Trees hidden' : 'Trees shown'); }
   else if (e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+') game.zoom = Math.max(0.35, game.zoom / 1.2);
   else if (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.key === '-') game.zoom = Math.min(3, game.zoom * 1.2);
@@ -453,6 +458,7 @@ $('view').addEventListener('wheel', e => { e.preventDefault(); game.zoom = Math.
 function applyLook() {
   tview.setNight(viewer.night);
   viewer.setRetro(game.retro, 3);
+  viewer.setGlow(game.glow);
 }
 const WEATHER_ORDER = ['clear', 'fog', 'rain', 'storm'];
 const WEATHER = { clear: { rain: 0, fog: 0, label: 'Clear' }, fog: { rain: 0, fog: 0.75, label: 'Fog' }, rain: { rain: 0.45, fog: 0.1, label: 'Rain' }, storm: { rain: 1, fog: 0.25, label: 'Heavy rain' } };
@@ -620,6 +626,8 @@ viewer.onTick = () => {
   ring.visible = p.mode === 'foot' && !game.semantic;
   ring.position.set(p.x, p.h + 0.04, -p.y);
   updateCamera(dt);
+  { const p = game.player, c = p.mode === 'car' && !p.car.lightsOff ? p.car : null;
+    viewer.updateDynamicLights(camTarget.x, -camTarget.z, c && { x: p.x, y: p.y, h: p.h, yaw: p.yaw, L: c.L }); }
   // The shadow map covers what the camera sees (it rises with speed and zoom), in 20 m steps.
   if (game.shadows) {
     const R = Math.max(60, Math.min(220, Math.ceil((game.camH * 1.35) / 20) * 20));

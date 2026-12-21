@@ -385,17 +385,17 @@ export function windowGlow(key) {
     const x = i * cs, y = j * cs;
     if (look.windows) {
       for (const [wx, wy, ww, wh] of look.windows) {
-        if (r() > (look.grit === 'office' ? 0.55 : 0.42)) continue;
-        const warm = look.grit !== 'office' && r() < 0.75;
-        g.fillStyle = warm ? `rgb(255,${200 + r() * 40 | 0},${120 + r() * 50 | 0})` : `rgb(${200 + r() * 40 | 0},${215 + r() * 30 | 0},255)`;
+        if (r() > (look.grit === 'office' ? 0.4 : 0.3)) continue;
+        const warm = look.grit !== 'office' && r() < 0.8, k = 0.45 + 0.55 * r();     // lamps of every brightness
+        g.fillStyle = warm ? `rgb(${255 * k | 0},${(185 + r() * 45) * k | 0},${(100 + r() * 50) * k | 0})` : `rgb(${(190 + r() * 40) * k | 0},${(210 + r() * 30) * k | 0},${255 * k | 0})`;
         g.fillRect(x + cs * wx + 4, y + cs * wy + 4, cs * ww - 8, cs * wh - 8);
       }
       continue;
     }
     if (look.paint === 'facade') {
-      if (r() > 0.42) continue;
-      const warm = r() < 0.75;
-      g.fillStyle = warm ? `rgb(255,${200 + r() * 40 | 0},${120 + r() * 50 | 0})` : `rgb(${190 + r() * 40 | 0},${210 + r() * 30 | 0},255)`;
+      if (r() > 0.3) continue;
+      const warm = r() < 0.8, k = 0.45 + 0.55 * r();
+      g.fillStyle = warm ? `rgb(${255 * k | 0},${(185 + r() * 45) * k | 0},${(100 + r() * 50) * k | 0})` : `rgb(${(180 + r() * 40) * k | 0},${(205 + r() * 30) * k | 0},${255 * k | 0})`;
       g.fillRect(x + cs * 0.3, y + cs * 0.23, cs * 0.4, cs * 0.49);
     } else {
       for (let k = 0; k < 3; k++) {
@@ -423,6 +423,21 @@ export function glowTexture(kind) {
     const grd = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
     grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(0.45, 'rgba(255,255,255,0.45)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = grd; g.fillRect(0, 0, size, size);
+  } else if (kind === 'beam2') {
+    // Two headlamp cones along +u that start apart, widen and merge ahead; brightest a few
+    // metres in front of the car, fading out at the far end.
+    const img = g.createImageData(size, size);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size, v = ((y + 0.5) / size - 0.5) * 2;
+      const sig = 0.07 + u * 0.42, off = 0.3 * (1 - u * 0.7);
+      const lobe = c0 => Math.exp(-(((v - c0) / sig) ** 2));
+      const across = Math.min(1, lobe(off) + lobe(-off) + 0.35 * lobe(0));
+      const along = Math.min(1, u * 14) * (1 - u) ** 1.35 * (0.75 + 0.25 * Math.exp(-(((u - 0.12) / 0.12) ** 2)));
+      const a = Math.min(1, across * along * 1.25);
+      const o = (y * size + x) * 4;
+      img.data[o] = img.data[o + 1] = img.data[o + 2] = 255; img.data[o + 3] = Math.round(a * 255);
+    }
+    g.putImageData(img, 0, 0);
   } else {
     // Beam along +u: bright near the car, widening and fading ahead.
     const img = g.createImageData(size, size);

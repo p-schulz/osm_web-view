@@ -309,7 +309,11 @@ around the streets (`src/landscape.js`):
 - **Barriers.** `barrier=hedge|fence|wall|city_wall|retaining_wall|guard_rail`, extruded along
   the way with typed defaults or `width`/`height` tags.
 - **Street furniture** from nodes:
-  - `highway=street_lamp` (pole with an arm toward the nearest road);
+  - `highway=street_lamp` (pole with an arm toward the nearest road). Where none are mapped,
+    lamps are inferred along streets with a sidewalk (on the road or mapped separately): 0.7 m
+    behind the curb, every 32 m on both sides of wide streets (8 m poles) and every 26 m on
+    alternating sides of narrow ones (6 m), clear of junction ends, crossings, buildings, other
+    objects and mapped lamps (option `inferLamps`; Stuttgart: 279 mapped, 968 inferred);
   - `highway=bus_stop` (sign, and a glass shelter unless `shelter=no`);
   - `amenity=bench|waste_basket|post_box|telephone`, `leisure=picnic_table`;
   - `barrier=bollard`, `emergency=fire_hydrant`, `man_made=street_cabinet`,
@@ -727,10 +731,21 @@ are nearly off, so the shadow direction never jumps.
   1 min/s, 10 min/s, 1 h/s), and preset buttons. *Dawn* and *Dusk* are 25 minutes after
   sunrise / before sunset for the date and place, *Day* is 13:00, *Night* 23:30.
   A preset runs the clock forward to that time in 2.5 s instead of jumping.
-- Darkness drives the night look: windows light up at random from an emissive map aligned
-  with the facade texture (about 40 % in residential facades, half the panes in glass
-  facades), street lamps glow and light the ground, vehicles get headlight beams and brighter
-  rear lights, shop signs, skylights and bus shelters glow.
+- Darkness drives the night look: windows light up at random and in varied warmth from an
+  emissive map aligned with the facade texture (about 30 % in residential facades, 40 % of
+  the panes in glass facades), street lamps throw warm pools of light with a halo at the
+  head, vehicles get twin headlight cones (26 m, 30 m for buses and trucks, 36 m for trains),
+  glare at the lamps and red light behind them (stronger when braking), police cars throw
+  red and blue light around them, shop signs, skylights and bus shelters glow.
+- Free roam adds real light: the eight street lamps nearest the view (two on phones) and the
+  headlights of the vehicle you drive light walls, cars and people. None of them casts
+  shadows; only the sun (or moon) does, as before (O).
+- **Glow and colour grade** (on by default on desktop, off on phones; generator checkbox,
+  free roam B): bright light blooms, and the image gets cool shadows, warm highlights, a
+  little more contrast and saturation and a vignette, all growing with the darkness. The
+  retro style replaces it while on.
+- Streets have more character: damp dark patches, sealed cracks, flecks of spilt paint and
+  gum spots on asphalt and paving.
 
 **Weather.** *Rain* and *Fog* sliders (0-100 %), free roam key G.
 - Both make it overcast: less direct sun, a greyer and darker sky and ambient light. Lamps,

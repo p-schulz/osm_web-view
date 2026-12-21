@@ -220,8 +220,10 @@ function applyView() {
   viewer.setShadows($('shadows').checked);
   trafficView.setNight(viewer.night);
   viewer.setRetro($('retro').checked);
+  viewer.setGlow($('glow').checked);
 }
-for (const id of ['colorMode', 'wireframe', 'shadows', 'retro']) $(id).addEventListener('change', applyView);
+if (matchMedia('(pointer: coarse)').matches) $('glow').checked = false;   // phones and tablets: plain render
+for (const id of ['colorMode', 'wireframe', 'shadows', 'retro', 'glow']) $(id).addEventListener('change', applyView);
 
 // ---------- districts ----------
 function setDistricts(result) { viewer.setDistricts(result.districts); viewer.showDistricts($('showDistricts').checked); }
@@ -423,7 +425,7 @@ $('btn-play').addEventListener('click', () => {
       terrain: g ? { x0: g.x0, step: g.step, n: g.n, originElevation: g.originElevation, data: new Float32Array(g.data) } : null,
       traffic: trafficSettings(),
       view: { hour: viewer.clock.hour, doy: viewer.clock.doy, rate: viewer.clock.rate, rain: viewer.weather.rain, fog: viewer.weather.fog,
-        puddles: viewer.weather.puddles, wet: viewer.weather.wet, retro: $('retro').checked, classic: $('playClassic').checked, shadows: true },
+        puddles: viewer.weather.puddles, wet: viewer.weather.wet, retro: $('retro').checked, glow: $('glow').checked, classic: $('playClassic').checked, shadows: true },
     }, location.origin);
   };
   window.addEventListener('message', onMsg);

@@ -48,6 +48,7 @@ export const DEFAULTS = {
   landcover: true,          // parks, grass, woods, water, parking lots, pitches
   trees: true,              // mapped trees, tree rows, scattered trees in woods and parks, hedges
   furniture: true,          // fences, walls, guard rails, lamps, benches, bins, bollards, ...
+  inferLamps: true,         // street lamps along streets with sidewalks where none are mapped
   landuse: true,            // residential, commercial, industrial, ... as a ground tint
   signs: true,              // mapped and derived traffic signs
   decals: true,             // curb shadows, manholes, potholes, joints, road text, rooftops, doors

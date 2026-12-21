@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { realisticMaterial, semanticMaterial, windowGlow, glowTexture } from './materials.js';
 import { lightingAt, sunPosition, SkyTexture, RetroPass, presetHour } from './lighting.js';
+import { StylePass } from './post.js';
 import { Weather } from './weather.js';
 import { NEON_COLOURS } from './surfaces.js';
 
@@ -96,6 +97,7 @@ export class Viewer {
       this.step(dt);
       this.cullTiles();
       if (this.retro) this.retro.render(r, this.scene, this.camera);
+      else if (this.post) this.post.render(this.scene, this.camera, this.night ?? 0);
       else r.render(this.scene, this.camera);
       this.onFrame?.();
     });
@@ -382,7 +384,7 @@ export class Viewer {
       if (!glow) return;
       if (m.emissiveMap !== glow) { m.emissiveMap = glow; m.needsUpdate = true; }
       m.emissive.set('#ffd9a6');
-      m.emissiveIntensity = f * 1.8;
+      m.emissiveIntensity = f * 1.05;
     } else if (key === 'lamp') {
       m.emissive.set('#ffdf9e');
       m.emissiveIntensity = 0.15 + f * 4;
@@ -401,15 +403,17 @@ export class Viewer {
   // Pools of light under street lamps (additive ground decals).
   setLamps(lamps) {
     if (this.lampPools) { this.scene.remove(this.lampPools); this.lampPools.geometry.dispose(); this.lampPools = null; }
+    if (this.lampHalos) { this.scene.remove(this.lampHalos); this.lampHalos.geometry.dispose(); this.lampHalos = null; }
+    this.lampList = lamps ?? null;
     if (!lamps?.length) return;
     const n = lamps.length / 4;
     const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({ map: glowTexture('spot'), color: '#ffcf7a', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    const mat = new THREE.MeshBasicMaterial({ map: glowTexture('spot'), color: new THREE.Color(0.62, 0.42, 0.21), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
     const mesh = new THREE.InstancedMesh(geo, mat, n);
     const m4 = new THREE.Matrix4();
     for (let i = 0; i < n; i++) {
       const x = lamps[i * 4], y = lamps[i * 4 + 1], h = lamps[i * 4 + 2], H = lamps[i * 4 + 3];
-      const r = 2.2 * H;
+      const r = 2.9 * H;
       m4.compose(new THREE.Vector3(x, h + 0.06, -y), new THREE.Quaternion(), new THREE.Vector3(r, 1, r));
       mesh.setMatrixAt(i, m4);
     }
@@ -418,6 +422,18 @@ export class Viewer {
     mesh.frustumCulled = false;
     this.lampPools = mesh;
     this.scene.add(mesh);
+    // A bright halo around each lamp head (it blooms with the glow on).
+    const halo = new THREE.InstancedMesh(geo.clone(), new THREE.MeshBasicMaterial({ map: glowTexture('spot'), color: new THREE.Color(1.9, 1.45, 0.9), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), n);
+    for (let i = 0; i < n; i++) {
+      const x = lamps[i * 4], y = lamps[i * 4 + 1], h = lamps[i * 4 + 2], H = lamps[i * 4 + 3];
+      m4.compose(new THREE.Vector3(x, h + H + 0.1, -y), new THREE.Quaternion(), new THREE.Vector3(1.7, 1, 1.7));
+      halo.setMatrixAt(i, m4);
+    }
+    halo.name = 'street_light_halos';
+    halo.renderOrder = 6;
+    halo.frustumCulled = false;
+    this.lampHalos = halo;
+    this.scene.add(halo);
     this.updateLampPools();
   }
   updateLampPools() {
@@ -429,7 +445,8 @@ export class Viewer {
     }
     if (!this.lampPools) return;
     this.lampPools.visible = this.night > 0.15 && this.colorMode !== 'semantic';
-    this.lampPools.material.opacity = Math.min(1, this.night * 0.7 * wet);
+    this.lampPools.material.opacity = Math.min(1, this.night * 0.95 * wet);
+    if (this.lampHalos) { this.lampHalos.visible = this.lampPools.visible; this.lampHalos.material.opacity = Math.min(1, this.night); }
   }
 
   // ---------- districts ----------
@@ -503,6 +520,62 @@ export class Viewer {
   showDistricts(v) { this.showDistrictsOn = v; if (this.districtGroup) this.districtGroup.visible = v; }
 
   // ---------- retro pixel style ----------
+  // Glow and colour grade (src/post.js); the retro style replaces it while on.
+  setGlow(on) {
+    if (on && !this.post) this.post = new StylePass(this.renderer);
+    else if (!on && this.post) { this.post.dispose(); this.post = null; }
+  }
+
+  // Real lights around the focus (free roam): the n street lamps nearest to it and the
+  // headlights of the player's vehicle. Created once with zero intensity, so turning them on
+  // and off never recompiles the materials.
+  setDynamicLights(n) {
+    if (this.dyn) return;
+    this.dyn = { lamps: [], head: null };
+    for (let i = 0; i < n; i++) {
+      const L = new THREE.PointLight('#ffc879', 0, 28, 1.6);
+      L.name = 'lamp_light';
+      this.dyn.lamps.push(L);
+      this.scene.add(L);
+    }
+    const H = new THREE.SpotLight('#fff1d6', 0, 55, 0.6, 0.6, 1.3);
+    H.name = 'headlight';
+    this.scene.add(H, H.target);
+    this.dyn.head = H;
+  }
+  // car: { x, y, h, yaw, L } of the player's vehicle with its lights on, or null.
+  updateDynamicLights(fx, fy, car) {
+    const D = this.dyn;
+    if (!D) return;
+    const k = this.colorMode === 'semantic' ? 0 : this.night ?? 0;
+    const lamps = this.lampList;
+    if (D.lamps.length && lamps?.length) {
+      // Nearest lamps to the focus (partial selection over a small candidate list).
+      const best = [];
+      for (let i = 0; i < lamps.length; i += 4) {
+        const d = (lamps[i] - fx) ** 2 + (lamps[i + 1] - fy) ** 2;
+        if (d > 180 * 180) continue;
+        if (best.length < D.lamps.length) { best.push([d, i]); best.sort((a, b) => a[0] - b[0]); }
+        else if (d < best[best.length - 1][0]) { best[best.length - 1] = [d, i]; best.sort((a, b) => a[0] - b[0]); }
+      }
+      D.lamps.forEach((L, j) => {
+        const b = best[j];
+        if (!b || k < 0.05) { L.intensity = 0; return; }
+        const i = b[1];
+        L.position.set(lamps[i], lamps[i + 2] + lamps[i + 3] - 0.4, -lamps[i + 1]);
+        L.intensity = 22 * k;
+      });
+    }
+    const H = D.head;
+    if (car && k > 0.05) {
+      const c = Math.cos(car.yaw), s = Math.sin(car.yaw), f = car.L / 2;
+      H.position.set(car.x + c * f, car.h + 0.9, -(car.y + s * f));
+      H.target.position.set(car.x + c * (f + 20), car.h - 0.5, -(car.y + s * (f + 20)));
+      H.target.updateMatrixWorld();
+      H.intensity = 20 * k;   // with the beam decal: light on walls and other cars
+    } else H.intensity = 0;
+  }
+
   setRetro(on, scale = 3) {
     if (on && !this.retro) this.retro = new RetroPass(scale);
     else if (!on && this.retro) { this.retro.dispose(); this.retro = null; }

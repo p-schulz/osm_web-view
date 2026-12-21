@@ -53,9 +53,29 @@ const blot = (g, x, y, rad, rgba) => {
 
 // Worn asphalt: grain, longitudinal tyre streaks (v runs along the road), oil stains, sealed
 // crack lines and patched rectangles. o: { stains, cracks, patches } counts per tile.
+// Street grime with some character: damp dark patches with a faint lighter rim, flecks of
+// spilt and sprayed paint (red, teal, green, yellow, pink) and dark gum spots.
+function grime(g, w, h, r, { damp = 3, flecks = 4, gum = 30, dampA = 0.32 } = {}) {
+  for (let i = 0; i < damp; i++) {
+    const x = r() * w, y = r() * h, rad = w * (0.06 + r() * 0.1);
+    wrap(w, h, x, y, rad * 1.1, (X, Y) => blot(g, X, Y, rad * 1.1, `rgba(200,205,215,${0.04 + r() * 0.03})`));
+    wrap(w, h, x, y, rad, (X, Y) => blot(g, X, Y, rad, `rgba(4,6,9,${dampA * (0.7 + r() * 0.6)})`));
+  }
+  const PAINT = [[196, 40, 40], [40, 170, 170], [70, 160, 60], [220, 180, 40], [210, 70, 150], [235, 235, 225]];
+  for (let i = 0; i < flecks; i++) {
+    const [cr, cg, cb] = PAINT[Math.floor(r() * PAINT.length)], cx = r() * w, cy = r() * h, spread = 6 + r() * 22;
+    for (let k = 0, n = 8 + r() * 22; k < n; k++) {
+      const a = r() * 6.283, d = spread * Math.sqrt(r());
+      g.fillStyle = `rgba(${cr},${cg},${cb},${0.45 + r() * 0.4})`;
+      g.beginPath(); g.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 0.8 + r() * 2.2, 0, 7); g.fill();
+    }
+  }
+  for (let i = 0; i < gum; i++) { g.fillStyle = `rgba(18,18,20,${0.25 + r() * 0.35})`; g.beginPath(); g.arc(r() * w, r() * h, 1 + r() * 2.2, 0, 7); g.fill(); }
+}
+
 function asphalt(g, w, h, look, r) {
   g.fillStyle = look.color; g.fillRect(0, 0, w, h);
-  grain(g, w, h, r, 0.22, [[3, 0.45], [10, 0.3], [40, 0.25]], 0.5, look.tint ?? [1, 1, 1]);
+  grain(g, w, h, r, 0.28, [[3, 0.45], [10, 0.3], [40, 0.25]], 0.5, look.tint ?? [1, 1, 1]);
   // Tyre wear: soft darker/polished streaks along v.
   for (let i = 0; i < 14; i++) {
     const x = r() * w, wd = 3 + r() * 14, a = 0.015 + r() * 0.035, dark = r() < 0.5;
@@ -87,6 +107,15 @@ function asphalt(g, w, h, look, r) {
     }
     g.stroke();
   }
+  // Tar snakes: sealed cracks, wide glossy black squiggles.
+  for (let i = 0, n = 1 + Math.floor(r() * 2); i < n; i++) {
+    let x = r() * w, y = r() * h, ang = r() * Math.PI * 2;
+    g.lineWidth = 2 + r() * 2; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = `rgba(6,6,8,${0.4 + r() * 0.2})`;
+    g.beginPath(); g.moveTo(x, y);
+    for (let k = 0, n = 15 + r() * 30; k < n; k++) { ang += (r() - 0.5) * 0.9; x += Math.cos(ang) * 5; y += Math.sin(ang) * 5; g.lineTo(x, y); }
+    g.stroke();
+  }
+  grime(g, w, h, r, { damp: look.damp ?? 3, flecks: 3, gum: 18 });
 }
 
 // Urban lot surface (open ground between buildings): large concrete slabs, small pavers or an
@@ -164,6 +193,7 @@ function lot(g, w, h, look, r) {
     for (let k = 0, n = 15 + r() * 40; k < n; k++) { ang += (r() - 0.5) * 1.2; x += Math.cos(ang) * 4; y += Math.sin(ang) * 4; g.lineTo(x, y); }
     g.stroke();
   }
+  grime(g, w, h, r, { damp: 2, flecks: 3, gum: 25, dampA: 0.25 });
   // Litter specks.
   for (let i = 0; i < 30; i++) { g.fillStyle = `rgba(${200 + r() * 55},${190 + r() * 55},${170 + r() * 60},${0.25 + r() * 0.3})`; g.fillRect(r() * w, r() * h, 1.5 + r() * 2.5, 1 + r() * 2); }
 }
@@ -202,6 +232,7 @@ function flags(g, w, h, look, r) {
   }
   for (let i = 0; i < 25; i++) { g.fillStyle = `rgba(230,225,215,${0.15 + r() * 0.2})`; g.beginPath(); g.arc(r() * w, r() * h, 1.5 + r() * 2, 0, 7); g.fill(); }
   for (let i = 0; i < (look.stains ?? 3); i++) { const x = r() * w, y = r() * h, rad = 10 + r() * 30; wrap(w, h, x, y, rad, (X, Y) => blot(g, X, Y, rad, `rgba(25,22,18,${0.12 + r() * 0.15})`)); }
+  grime(g, w, h, r, { damp: 2, flecks: 2, gum: 45, dampA: 0.22 });
   if (look.clutter !== false) {
     // Drain grate against the curb.
     const gy = h * (0.2 + r() * 0.5), gw = fw * 0.75, gh = fh * 0.55;

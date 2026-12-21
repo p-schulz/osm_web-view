@@ -369,6 +369,60 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
       if (kind === 'street_lamp') out.lamps.push(p.x + toWay.x * 1.3, p.y + toWay.y * 1.3, h, parseLength(t.height) ?? 6);
       counts.furniture++;
     }
+
+    // Street lamps where the map has none: along streets with a sidewalk (on the road or mapped
+    // separately), 0.7 m behind the curb, about every 30 m (both sides on wide streets, alternating sides on narrow ones),
+    // clear of junction ends, crossings, buildings, other objects and mapped lamps.
+    if (o.inferLamps !== false) {
+      const G20 = new Map(), key = (x, y) => `${Math.floor(x / 20)},${Math.floor(y / 20)}`;
+      const put = (grid, q) => { const k = key(q.x, q.y); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(q); };
+      const near = (grid, q, r, rOf = () => 0) => {
+        const i0 = Math.floor(q.x / 20), j0 = Math.floor(q.y / 20);
+        for (let i = i0 - 1; i <= i0 + 1; i++) for (let j = j0 - 1; j <= j0 + 1; j++) for (const m of grid.get(`${i},${j}`) ?? []) if (Math.hypot(m.x - q.x, m.y - q.y) < r + rOf(m)) return true;
+        return false;
+      };
+      for (let i = 0; i < out.lamps.length; i += 4) put(G20, { x: out.lamps[i], y: out.lamps[i + 1] });
+      const objs = new Map(), keep = new Map();
+      for (let i = 0; i < out.points.length; i += 3) put(objs, { x: out.points[i], y: out.points[i + 1], r: out.points[i + 2] });
+      for (const c of net.crossingNodes ?? []) put(keep, { x: c.x, y: c.y });
+      for (const c of net.crossings ?? []) for (const q of c.pts) put(keep, q);
+      for (const e of net.road.edges) {
+        const p = e.prof, T = e.tp;
+        // A side with a sidewalk, drawn on the road or mapped as its own way beside it.
+        const walk = sd => sd?.has || sd?.src === 'separate' || sd?.src === 'separate-detected';
+        if (!T || p.bridge || p.layer < 0 || (!walk(p.left) && !walk(p.right))) continue;
+        const { P, cumP } = T, Ltot = cumP[cumP.length - 1];
+        if (Ltot < 16) continue;
+        const wide = p.travel >= 7 || /^(trunk|primary|secondary)/.test(p.cls), H = wide ? 8 : 6, step = wide ? 32 : 26;
+        const at = (s, lat) => {
+          let i = 1;
+          while (i < P.length - 1 && cumP[i] < s) i++;
+          const a = P[i - 1], b = P[i], seg = cumP[i] - cumP[i - 1] || 1, t = Math.max(0, Math.min(1, (s - cumP[i - 1]) / seg));
+          const tx = (b.x - a.x) / seg, ty = (b.y - a.y) / seg;
+          return { x: a.x + (b.x - a.x) * t - ty * lat, y: a.y + (b.y - a.y) * t + tx * lat, tx, ty };
+        };
+        const sides = [];
+        if (walk(p.left)) sides.push([1, p.hwL]);
+        if (walk(p.right)) sides.push([-1, p.hwR]);
+        let k = 0;
+        for (let sl = 9 + hash(e.wayIds?.[0] ?? 0, 5) * 8; sl < Ltot - 9; sl += step, k++) {
+          for (const [sd, hw] of sides) {
+            if (!wide && sides.length === 2 && (k % 2 === 0) !== (sd > 0)) continue;
+            const c = at(sl + (wide && sd < 0 ? step / 2 : 0), sd * (hw + 0.7));
+            if (Math.abs(c.x) > half - 2 || Math.abs(c.y) > half - 2) continue;
+            if (near(G20, c, wide ? 16 : 13) || near(keep, c, 5) || near(objs, c, 0.8, m => m.r) || inBuilding(c, 0.8)) continue;
+            const toWay = { x: sd * c.ty, y: -sd * c.tx };     // back toward the carriageway
+            const h = surface(c.x, c.y);
+            const f = feat({ kind: 'furniture', cls: 'street_lamp', inferred: true, wayIds: e.wayIds });
+            furniture(ms, 'street_lamp', c, h, Math.atan2(c.ty, c.tx), toWay, { highway: 'street_lamp', height: String(H) }, f, o, counts, out.seats, 0);
+            out.points.push(c.x, c.y, 0.2);
+            out.lamps.push(c.x + toWay.x * 1.3, c.y + toWay.y * 1.3, h, H);
+            put(G20, c); put(objs, { x: c.x, y: c.y, r: 0.2 });
+            counts.lampsInferred = (counts.lampsInferred ?? 0) + 1;
+          }
+        }
+      }
+    }
   }
   // ---------- procedural props and ground decals in open spaces ----------
   if (o.props !== false) {

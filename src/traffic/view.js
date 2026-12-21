@@ -68,7 +68,7 @@ class Pool {
       this.geometry.setAttribute('aCells', cells); this.geometry.setAttribute('aWear', wear);
       this.cells = cells; this.wear = wear;
     }
-    if (this.mesh) { this.group.remove(this.mesh); this.mesh.dispose(); }
+    if (this.mesh) { mesh.renderOrder = this.mesh.renderOrder; mesh.visible = this.mesh.visible; this.group.remove(this.mesh); this.mesh.dispose(); }
     this.group.add(mesh);
     this.mesh = mesh; this.cap = cap;
   }
@@ -139,10 +139,20 @@ export class TrafficView {
     };
     // Headlight beams on the road at night (additive decals).
     this.night = 0;
-    this.mats.beam = new THREE.MeshBasicMaterial({ map: glowTexture('beam'), color: '#fff0c8', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    // Twin cones, warm white and brighter than white (they bloom with the glow on).
+    this.mats.beam = new THREE.MeshBasicMaterial({ map: glowTexture('beam2'), color: new THREE.Color(1.0, 0.88, 0.62), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
     this.pools.beam = new Pool(g, new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.mats.beam, 'headlight_beams', false);
     this.pools.beam.mesh.renderOrder = 4;
     this.beamLocal = new THREE.Matrix4();
+    // Glare at the lamps (head and tail) and coloured light on the ground (tail lights, sirens).
+    const flat = () => new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    this.mats.glare = new THREE.MeshBasicMaterial({ map: glowTexture('spot'), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    this.pools.glare = new Pool(g, flat(), this.mats.glare, 'lamp_glare', false);
+    this.pools.glare.mesh.renderOrder = 6;
+    this.mats.glow = new THREE.MeshBasicMaterial({ map: glowTexture('spot'), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    this.pools.glow = new Pool(g, flat(), this.mats.glow, 'ground_glow', false);
+    this.pools.glow.mesh.renderOrder = 4;
+    this._lm = new THREE.Matrix4(); this._lc = new THREE.Color();
     // Soft shadows on the ground under every vehicle (and under the generator's parked cars,
     // see setStaticShadows).
     this.mats.shadow = new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: vehicleShadowTexture(), transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
@@ -207,7 +217,7 @@ export class TrafficView {
     this.semantic = mode === 'semantic';
     const P = this.pools, M = this.mats;
     for (const [k, pool] of Object.entries(P)) {
-      if (k === 'beam' || k === 'shadow') { pool.mesh.visible = !this.semantic; continue; }
+      if (k === 'beam' || k === 'shadow' || k === 'glare' || k === 'glow') { pool.mesh.visible = !this.semantic; continue; }
       const S = this.skinMats;
       const real = { paint: S.paint, cabin: S.glass, glass: M.glass, dark: S.dark, wheel: M.wheel, tail: M.lamp, head: M.lamp, torso: M.cloth, limb: M.cloth, skin: M.skin, lamp: M.lamp }[k];
       pool.setMaterial(this.semantic ? M.sem : real);
@@ -233,7 +243,9 @@ export class TrafficView {
   // 0 = day, 1 = night: headlight beams and brighter rear lights.
   setNight(f) {
     this.night = f;
-    this.mats.beam.opacity = Math.min(1, f * 0.85);
+    this.mats.beam.opacity = Math.min(1, f * 1.1);
+    this.mats.glare.opacity = Math.min(1, f * 1.2);
+    this.mats.glow.opacity = Math.min(1, f * 1.1);
   }
 
   // Free roam: draw only agents within r metres of (x, y) (map frame); null draws all.
@@ -317,9 +329,28 @@ export class TrafficView {
         P.shadow.push(sm, c.set(0), v);
       }
       if (this.night > 0.15 && !v.lightsOff && !v.wreck && !this.semantic) {
-        const len = v.rail ? 24 : v.type === 'bus' || v.type === 'truck' ? 18 : 15;
-        this.beamLocal.makeScale(len, 1, v.W * 2.6).setPosition(v.L / 2 + len / 2 - 0.3, 0.07, 0);
+        const len = v.rail ? 36 : v.type === 'bus' || v.type === 'truck' ? 30 : v.type === 'tank' ? 22 : 26;
+        this.beamLocal.makeScale(len, 1, Math.max(7, v.W * 4.4)).setPosition(v.L / 2 + len / 2 - 0.4, 0.07, 0);
         P.beam.push(this._m.multiplyMatrices(base, this.beamLocal), white, v);
+        const lm = this._lm, lc = this._lc, hw = v.W / 2 - 0.3;
+        // Headlamp glare in front of the bumper, tail lamps and their red light on the road.
+        for (const sd of [-1, 1]) {
+          lm.makeScale(1.5, 1, 1.5).setPosition(v.L / 2 + 0.25, 0.75, sd * hw);
+          P.glare.push(this._m.multiplyMatrices(base, lm), lc.setRGB(2.2, 2.0, 1.6), v);
+          lm.makeScale(0.8, 1, 0.8).setPosition(-v.L / 2 - 0.1, 0.85, sd * hw);
+          P.glare.push(this._m.multiplyMatrices(base, lm), v.brake ? lc.setRGB(2.6, 0.18, 0.08) : lc.setRGB(1.2, 0.08, 0.04), v);
+        }
+        lm.makeScale(3.4, 1, v.W * 1.6).setPosition(-v.L / 2 - 1.1, 0.06, 0);
+        P.glow.push(this._m.multiplyMatrices(base, lm), v.brake ? lc.setRGB(0.9, 0.06, 0.03) : lc.setRGB(0.36, 0.025, 0.015), v);
+      }
+      // Police lights: red and blue light thrown around the car while the siren is on.
+      if (v.siren && !v.wreck && !this.semantic) {
+        const on = Math.floor(flick + (v.id & 3) * 0.25) % 2 === 0, lm = this._lm, lc = this._lc;
+        const k = 0.35 + 0.65 * this.night;
+        lm.makeScale(13, 1, 13).setPosition(0, 0.06, on ? -1.2 : 1.2);
+        P.glow.push(this._m.multiplyMatrices(base, lm), on ? lc.setRGB(0.25 * k, 0.4 * k, 1.6 * k) : lc.setRGB(1.6 * k, 0.12 * k, 0.12 * k), v);
+        lm.makeScale(2.2, 1, 2.2).setPosition(0, v.H + 0.15, on ? -0.35 : 0.35);
+        P.glare.push(this._m.multiplyMatrices(base, lm), on ? lc.setRGB(0.6, 0.9, 3) : lc.setRGB(3, 0.3, 0.3), v);
       }
     }
   }

@@ -29,7 +29,8 @@ No build step; three.js and earcut are vendored.
 - Trajectory export as CSV
 
 **Viewer**
-- Time of day with the real sun position and night lighting
+- Time of day with the real sun position and night lighting: headlight cones, lamp pools,
+  glow and a colour grade; street lamps inferred along streets where none are mapped
 - Rain, fog and puddles
 - Sun shadows
 - Retro pixel style
@@ -99,6 +100,7 @@ start screen.
 | M, P, H | map, pause traffic, help |
 | Y | traffic radius (150, 250, 400, 600 m, whole map) |
 | L | controls: mouse aim / turn and walk |
+| B | glow and colour grade |
 
 On phones and tablets: a stick on the left points where to walk or drive (a full push runs;
 pointing behind a slow vehicle reverses), with Use, Jump / Brake, Fire and turret buttons on
