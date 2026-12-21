@@ -4,6 +4,8 @@
 
 import * as THREE from 'three';
 import { glowTexture } from '../materials.js';
+import { vehicleShape, partFaces } from './shapes.js';
+import { skinMaterial, partGeometry, vehicleShadowTexture } from './skins.js';
 
 const SEM = {
   car: 0x00008e, van: 0x00008e, truck: 0x000046, bus: 0x003c64,
@@ -14,131 +16,36 @@ const SHIRTS = [0x2f4f6f, 0x8b2f2f, 0xd9d4c7, 0x3d5c3a, 0x6a4c93, 0xc28a2c, 0x1f
 const TROUSERS = [0x22252b, 0x34405a, 0x4a3d30, 0x2b2b2b];
 const SKIN = [0xe0b48f, 0xc68a62, 0x8d5a3b, 0xf1c7a5];
 const LAMP_OFF = new THREE.Color(0x1d1d1d);
+const SHADOW_SHIFT = 0.28;   // m, vehicle shadows offset east and south
 const LAMP = { r: new THREE.Color(0xff2a1a), a: new THREE.Color(0xffb000), g: new THREE.Color(0x2bff6a) };
 
-// Part boxes in the vehicle frame: x forward from the centre, y up from the road, z right.
-// [material, colour slot, cx, cy, cz, sx, sy, sz]
+// Parts of a vehicle (src/traffic/shapes.js) as instance transforms per pool. Pools:
+// paint (skinned boxes), cabin (skinned sloped car cabin, glass), dark (skinned boxes),
+// glass, wheel, tail, head.
+const _q0 = new THREE.Quaternion();
 function vehicleParts(v) {
-  const L = v.L, W = v.W, H = v.H, P = [];
-  const box = (m, c, cx, cy, cz, sx, sy, sz) => P.push([m, c, cx, cy, cz, sx, sy, sz]);
-  if (v.rail) return railParts(v, P, box);
-  if (v.type === 'tank') return tankParts(v, P, box);
-  if (v.type === 'car') {
-    box('paint', 'body', 0, 0.52, 0, L, 0.5, W);
-    box('glass', null, -0.06 * L, (0.77 + H - 0.07) / 2, 0, 0.52 * L, H - 0.07 - 0.77, W * 0.88);
-    box('paint', 'body', -0.07 * L, H - 0.035, 0, 0.47 * L, 0.07, W * 0.84);
-  } else if (v.type === 'van') {
-    box('paint', 'body', -0.06 * L, (0.3 + H) / 2, 0, 0.88 * L, H - 0.3, W);
-    box('paint', 'body', 0.41 * L, 0.66, 0, 0.18 * L, 0.72, W * 0.98);
-    box('glass', null, 0.37 * L, 1.38, 0, 0.08, 0.62, W * 0.9);
-    box('glass', null, 0.22 * L, 1.42, 0, 0.3 * L, 0.5, W + 0.02);
-  } else if (v.type === 'bus') {
-    box('paint', 'body', 0, (0.32 + H) / 2, 0, L, H - 0.32, W);
-    box('glass', null, -0.01 * L, 1.95, 0, 0.94 * L, 0.95, W + 0.03);
-    box('glass', null, L / 2 + 0.005, 1.55, 0, 0.04, 1.7, W * 0.9);
-  } else {
-    box('paint', 'body', L / 2 - 1.15, 1.65, 0, 2.3, 2.5, W);
-    box('glass', null, L / 2 + 0.005, 2.25, 0, 0.04, 0.75, W * 0.86);
-    box('paint', 'cargo', -1.25, (0.95 + H) / 2, 0, L - 2.6, H - 0.95, W);
-    box('dark', null, -0.4, 0.72, 0, L - 1.2, 0.32, W * 0.7);
-  }
-  // Police: a dark band along the doors and a light bar on the roof.
-  if (v.police) {
-    box('dark', null, 0, 0.66, 0, L * 1.004, 0.2, W * 1.012);
-    box('head', 'sirenL', -0.08 * L, H + 0.07, -0.3, 0.32, 0.14, 0.56);
-    box('head', 'sirenR', -0.08 * L, H + 0.07, 0.3, 0.32, 0.14, 0.56);
-  }
-  // Lights (rear: brake, front: head).
-  const ly = v.type === 'car' ? 0.68 : 0.9;
-  for (const s of [-1, 1]) {
-    box('tail', null, -L / 2 - 0.012, ly, s * (W / 2 - 0.22), 0.03, 0.12, 0.28);
-    box('head', null, L / 2 + 0.012, ly - 0.08, s * (W / 2 - 0.25), 0.03, 0.1, 0.26);
-  }
-  const r = v.type === 'car' ? 0.31 : v.type === 'van' ? 0.35 : 0.5;
-  const ax = v.type === 'car' ? L / 2 - 0.8 : v.type === 'van' ? L / 2 - 0.9 : L / 2 - 1.5;
-  const bx = v.type === 'bus' ? -L / 2 + 2.6 : -(L / 2 - (v.type === 'truck' ? 1.6 : 0.85));
-  const wheels = [];
-  for (const x of [ax, bx]) for (const s of [-1, 1]) wheels.push([x, r, s * (W / 2 - 0.16), r, 0.24]);
-  const mats = [];
-  const m = new THREE.Matrix4();
-  for (const [mat, c, cx, cy, cz, sx, sy, sz] of P) {
-    mats.push({ mat, c, local: new THREE.Matrix4().compose(new THREE.Vector3(cx, cy, cz), new THREE.Quaternion(), new THREE.Vector3(sx, sy, sz)) });
-  }
-  for (const [x, y, z, rr, w] of wheels) {
-    mats.push({ mat: 'wheel', c: null, local: m.clone().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion(), new THREE.Vector3(2 * rr, 2 * rr, w)) });
-  }
-  return mats;
+  return vehicleShape(v).map(p => ({
+    pool: p.mat === 'glass' && p.shape === 'cabin' ? 'cabin' : p.mat,
+    mat: p.mat, c: p.c, cells: p.cells, turret: !!p.turret,
+    local: new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y, p.z), _q0, new THREE.Vector3(p.sx, p.sy, p.sz)),
+  }));
 }
-// Tank: tracks, hull and a turret with its gun (turret parts turn with v.turretYaw about
-// the turret ring at x = -0.4).
-function tankParts(v, P, box) {
-  const L = v.L, W = v.W;
-  const turret = [];
-  const tbox = (...a) => { turret.push(P.length); box(...a); };
-  for (const s of [-1, 1]) {
-    box('dark', null, 0, 0.5, s * (W / 2 - 0.4), L, 0.95, 0.8);
-    for (let i = 0; i < 6; i++) box('wheel', null, -L / 2 + 0.9 + i * (L - 1.8) / 5, 0.42, s * (W / 2 + 0.01), 0.62, 0.62, 0.06);
-  }
-  box('paint', 'body', 0.1, 1.2, 0, L * 0.94, 0.55, W * 0.98);
-  box('paint', 'body', L / 2 - 0.55, 0.85, 0, 0.9, 0.55, W * 0.6);
-  tbox('paint', 'cargo', -0.5, 1.82, 0, 3.0, 0.72, 2.5);
-  tbox('dark', null, -1.3, 2.23, 0.55, 0.7, 0.12, 0.7);
-  tbox('dark', null, 1.0 + 2.1, 1.86, 0, 4.2, 0.22, 0.22);
-  tbox('dark', null, 1.15, 1.86, 0, 0.5, 0.42, 0.5);
-  for (const s of [-1, 1]) box('head', null, L / 2 + 0.01, 1.1, s * (W / 2 - 0.5), 0.03, 0.12, 0.22);
-  const q = new THREE.Quaternion();
-  return P.map(([mat, c, cx, cy, cz, sx, sy, sz], i) => ({ mat, c, turret: turret.includes(i), local: new THREE.Matrix4().compose(new THREE.Vector3(cx, cy, cz), q, new THREE.Vector3(sx, sy, sz)) }));
-}
-// Rail cars: tram sections, locomotives, coaches and freight wagons on two bogies. The lead
-// car (lights on) carries head lights at the front and the cab glass; the last car the tail
-// lights. Wheels sit on standard gauge.
-function railParts(v, P, box) {
-  const L = v.L, W = v.W, H = v.H, lead = !v.lightsOff, last = v.last;
-  const tram = v.type === 'tram', r = tram ? 0.34 : 0.46, floor = tram ? 0.38 : 1.05;
-  if (tram) {
-    box('paint', 'body', 0, (floor + H - 0.25) / 2, 0, L, H - 0.25 - floor, W);
-    box('glass', null, 0, 1.95, 0, L * 0.96, 1.05, W + 0.03);
-    box('paint', 'cargo', 0, H - 0.12, 0, L * 0.94, 0.24, W * 0.84);
-    box('dark', null, 0.1 * L, H + 0.05, 0, L * 0.3, 0.2, W * 0.5);
-    if (lead) { box('glass', null, L / 2 + 0.005, 2.0, 0, 0.04, 1.3, W * 0.9); box('dark', null, -0.15 * L, H + 0.3, 0, 1.6, 0.12, 0.5); }
-  } else if (v.type === 'loco') {
-    box('paint', 'body', 0, (floor + H - 0.2) / 2, 0, L, H - 0.2 - floor, W);
-    box('paint', 'cargo', 0, H - 0.1, 0, L * 0.94, 0.2, W * 0.9);
-    for (const x of [-0.25, 0, 0.25]) box('dark', null, x * L, H + 0.02, 0, 1.4, 0.12, W * 0.55);
-    box('glass', null, L / 2 + 0.005, 3.0, 0, 0.04, 0.8, W * 0.86);
-    box('glass', null, L / 2 - 1.4, 3.0, 0, 1.6, 0.6, W + 0.03);
-    box('dark', null, 0, floor - 0.15, 0, L * 0.9, 0.3, W * 0.8);
-  } else if (v.type === 'coach') {
-    box('paint', 'body', 0, (floor + H - 0.25) / 2, 0, L, H - 0.25 - floor, W);
-    box('glass', null, 0, 2.55, 0, L * 0.9, 0.8, W + 0.03);
-    box('paint', 'cargo', 0, H - 0.12, 0, L * 0.96, 0.25, W * 0.92);
-    box('dark', null, 0, floor - 0.15, 0, L * 0.9, 0.3, W * 0.8);
-    if (lead) box('glass', null, L / 2 + 0.005, 2.6, 0, 0.04, 0.9, W * 0.86);
-  } else {
-    box('dark', null, 0, floor - 0.1, 0, L, 0.3, W * 0.95);
-    box('paint', 'body', 0, (floor + 0.05 + H - 0.5) / 2, 0, L - 0.4, H - 0.5 - floor - 0.05, W * 0.96);
-  }
-  const ly = tram ? 0.8 : 1.3;
-  for (const s of [-1, 1]) {
-    if (lead) box('head', null, L / 2 + 0.012, ly, s * (W / 2 - 0.3), 0.03, 0.14, 0.3);
-    if (last) box('tail', null, -L / 2 - 0.012, ly, s * (W / 2 - 0.3), 0.03, 0.14, 0.3);
-  }
-  const mats = [], q = new THREE.Quaternion();
-  for (const [mat, c, cx, cy, cz, sx, sy, sz] of P) mats.push({ mat, c, local: new THREE.Matrix4().compose(new THREE.Vector3(cx, cy, cz), q, new THREE.Vector3(sx, sy, sz)) });
-  const bog = tram ? L / 2 - 2 : L / 2 - 3, ax = tram ? 0.9 : 1.25;
-  for (const b of [-bog, bog]) {
-    mats.push({ mat: 'dark', c: null, local: new THREE.Matrix4().compose(new THREE.Vector3(b, r + 0.05, 0), q, new THREE.Vector3(2 * ax + 2 * r, 0.5, 1.9)) });
-    for (const x of [b - ax, b + ax]) for (const s of [-1, 1]) {
-      mats.push({ mat: 'wheel', c: null, local: new THREE.Matrix4().compose(new THREE.Vector3(x, r, s * 0.78), q, new THREE.Vector3(2 * r, 2 * r, 0.16)) });
-    }
-  }
-  return mats;
+// How dirty and rusty a vehicle is (stable per id): x dirt 0..1 (2 = burnt wreck), y rust.
+function wearOf(v) {
+  const h = k => ((((v.id ?? 0) + 7) * 2654435761 + k * 40503) >>> 0) / 4294967296;
+  if (v.police) return [0.25 + 0.2 * h(1), 0];
+  if (v.type === 'tank') return [0.9, 0.25];
+  const heavy = v.type === 'truck' || v.type === 'wagon' || v.type === 'loco';
+  const dirt = Math.min(1, (heavy ? 0.55 : 0.15) + 0.6 * h(2));
+  const rust = h(3) < (heavy ? 0.6 : 0.3) ? 0.2 + 0.6 * h(4) : 0.05 * h(5);
+  return [dirt, rust];
 }
 
 class Pool {
   // Growable instanced mesh with an owner per instance (for picking).
-  constructor(group, geometry, material, name, cast = true) {
-    this.group = group; this.geometry = geometry; this.material = material; this.name = name; this.cast = cast;
+  // skinned: per-instance atlas cells and wear (aCells, aWear) for the skinned materials.
+  constructor(group, geometry, material, name, cast = true, skinned = false) {
+    this.group = group; this.geometry = geometry; this.material = material; this.name = name; this.cast = cast; this.skinned = skinned;
     this.cap = 0; this.mesh = null; this.n = 0; this.owner = [];
     this.ensure(256);
   }
@@ -153,15 +60,26 @@ class Pool {
     mesh.castShadow = this.cast;
     mesh.frustumCulled = false;
     mesh.count = 0;
+    if (this.skinned) {
+      const cells = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4).fill(-1), 4), wear = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2);
+      if (this.cells) { cells.array.set(this.cells.array); wear.array.set(this.wear.array); }
+      cells.setUsage(THREE.DynamicDrawUsage); wear.setUsage(THREE.DynamicDrawUsage);
+      this.geometry.setAttribute('aCells', cells); this.geometry.setAttribute('aWear', wear);
+      this.cells = cells; this.wear = wear;
+    }
     if (this.mesh) { this.group.remove(this.mesh); this.mesh.dispose(); }
     this.group.add(mesh);
     this.mesh = mesh; this.cap = cap;
   }
   begin() { this.n = 0; }
-  push(matrix, color, owner) {
+  push(matrix, color, owner, cells = null, wear = null) {
     if (this.n >= this.cap) this.ensure(this.n + 1);
     this.mesh.setMatrixAt(this.n, matrix);
     this.mesh.instanceColor.setXYZ(this.n, color.r, color.g, color.b);
+    if (this.skinned) {
+      if (cells) this.cells.setXYZW(this.n, cells[0], cells[1], cells[2], cells[3]); else this.cells.setXYZW(this.n, -1, -1, -1, -1);
+      this.wear.setXY(this.n, wear ? wear[0] : 0.5, wear ? wear[1] : 0);
+    }
     this.owner[this.n] = owner;
     this.n++;
   }
@@ -169,6 +87,7 @@ class Pool {
     this.mesh.count = this.n;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.instanceColor.needsUpdate = true;
+    if (this.skinned) { this.cells.needsUpdate = true; this.wear.needsUpdate = true; }
   }
   setMaterial(m) { this.material = m; this.mesh.material = m; }
   dispose() { this.group.remove(this.mesh); this.mesh.dispose(); }
@@ -198,10 +117,17 @@ export class TrafficView {
       sem: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
     };
     const g = this.group;
+    // Vehicle bodies, cabins and trim wear the painted atlas (src/traffic/skins.js).
+    // Little metalness: without an environment map metallic paint only goes dark.
+    const sk = (m, o) => skinMaterial(Object.assign(m.clone(), o), { instanced: true });
+    this.skinMats = { paint: sk(this.mats.paint, { metalness: 0.12, roughness: 0.5 }), glass: sk(this.mats.glass, { metalness: 0.25, roughness: 0.18 }), dark: sk(this.mats.dark, {}) };
+    const unit = { x: 0, y: 0, z: 0, sx: 1, sy: 1, sz: 1 };
+    const boxGeo = () => partGeometry(partFaces({ ...unit, shape: 'box' }));
     this.pools = {
-      paint: new Pool(g, box, this.mats.paint, 'vehicle_body'),
+      paint: new Pool(g, boxGeo(), this.skinMats.paint, 'vehicle_body', true, true),
+      cabin: new Pool(g, partGeometry(partFaces({ ...unit, shape: 'cabin' })), this.skinMats.glass, 'vehicle_cabin', true, true),
       glass: new Pool(g, box, this.mats.glass, 'vehicle_glass'),
-      dark: new Pool(g, box, this.mats.dark, 'vehicle_chassis'),
+      dark: new Pool(g, boxGeo(), this.skinMats.dark, 'vehicle_chassis', true, true),
       wheel: new Pool(g, wheel, this.mats.wheel, 'vehicle_wheels'),
       tail: new Pool(g, box, this.mats.lamp, 'vehicle_taillights', false),
       head: new Pool(g, box, this.mats.lamp, 'vehicle_headlights', false),
@@ -216,6 +142,14 @@ export class TrafficView {
     this.pools.beam = new Pool(g, new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.mats.beam, 'headlight_beams', false);
     this.pools.beam.mesh.renderOrder = 4;
     this.beamLocal = new THREE.Matrix4();
+    // Soft shadows on the ground under every vehicle (and under the generator's parked cars,
+    // see setStaticShadows).
+    this.mats.shadow = new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: vehicleShadowTexture(), transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    this.pools.shadow = new Pool(g, new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.mats.shadow, 'vehicle_shadows', false);
+    this.pools.shadow.mesh.renderOrder = 3;
+    this.shadowLocal = new THREE.Matrix4();
+    this.staticShadows = [];
+    this.viewer = viewer;
     this.static = new THREE.Group();
     this.static.name = 'signals';
     g.add(this.static);
@@ -272,8 +206,9 @@ export class TrafficView {
     this.semantic = mode === 'semantic';
     const P = this.pools, M = this.mats;
     for (const [k, pool] of Object.entries(P)) {
-      if (k === 'beam') { pool.mesh.visible = !this.semantic; continue; }
-      const real = { paint: M.paint, glass: M.glass, dark: M.dark, wheel: M.wheel, tail: M.lamp, head: M.lamp, torso: M.cloth, limb: M.cloth, skin: M.skin, lamp: M.lamp }[k];
+      if (k === 'beam' || k === 'shadow') { pool.mesh.visible = !this.semantic; continue; }
+      const S = this.skinMats;
+      const real = { paint: S.paint, cabin: S.glass, glass: M.glass, dark: S.dark, wheel: M.wheel, tail: M.lamp, head: M.lamp, torso: M.cloth, limb: M.cloth, skin: M.skin, lamp: M.lamp }[k];
       pool.setMaterial(this.semantic ? M.sem : real);
     }
     this.applyStaticColours();
@@ -310,6 +245,7 @@ export class TrafficView {
       this.drawPeds(extra?.peds ? [...sim.peds, ...extra.peds] : sim.peds, alpha);
       this.drawLamps(sim);
     }
+    this.drawStaticShadows();
     for (const p of Object.values(P)) p.end();
     this.updateMarker(sim, alpha);
   }
@@ -323,11 +259,24 @@ export class TrafficView {
     return this._b.compose(this._p.set(x, h, -y), this._q, this._s.set(scale, scale, scale));
   }
 
+  // Shadows under parked cars that are static meshes (generator view), while that layer shows.
+  setStaticShadows(list) { this.staticShadows = list ?? []; }
+  drawStaticShadows() {
+    if (this.semantic || !this.staticShadows.length || this.viewer.groups?.get('car')?.visible === false) return;
+    const m = this._m, q = this._q, up = this._p2 ??= new THREE.Vector3(0, 1, 0), black = this._c;
+    for (const v of this.staticShadows) {
+      q.setFromAxisAngle(up, v.yaw);
+      m.compose(this._p.set(v.x + SHADOW_SHIFT, v.h + 0.08, -v.y + SHADOW_SHIFT), q, this._s.set(v.L + 1.1, 1, v.W + 1.1));
+      this.pools.shadow.push(m, black, null);
+    }
+  }
+
   drawVehicles(list, alpha) {
     const P = this.pools, c = this._c, white = this._c2.set(0xffffff);
     const flick = performance.now() / 1000 * 3.5;
     for (const v of list) {
       v._parts ??= vehicleParts(v);
+      const wear = v.wreck ? [2, 1] : (v._wear ??= wearOf(v));
       const pitch = v.ppitch + (v.pitch - v.ppitch) * alpha;
       const scale = 1 - Math.min(1, v.out / 1.2);
       const base = this.basis(v, alpha, v.pyaw, v.yaw, pitch, scale);
@@ -337,7 +286,7 @@ export class TrafficView {
         const m = part.turret && v.turretYaw ? this._m.multiplyMatrices(base, this._tm).multiply(part.local) : this._m.multiplyMatrices(base, part.local);
         let col;
         if (sem) col = sem;
-        else if (v.wreck && part.mat !== 'wheel') col = c.set(part.mat === 'paint' ? 0x2f2a26 : 0x141414);
+        else if (v.wreck && part.mat !== 'wheel' && !P[part.pool].skinned) col = c.set(0x141414);
         else if (part.mat === 'paint') col = c.set(part.c === 'cargo' ? (v.cargo ??= v.type === 'truck' ? v.color : v.rail ? 0xa9aeb3 : 0xe8e8e8) : v.type === 'truck' ? 0xd0d0d0 : v.color);
         else if (part.c === 'sirenL' || part.c === 'sirenR') {
           const on = v.siren && (Math.floor(flick + (v.id & 3) * 0.25) % 2 === 0) === (part.c === 'sirenL');
@@ -346,7 +295,13 @@ export class TrafficView {
         else if (part.mat === 'tail') col = c.set(v.brake ? (this.night > 0.3 ? 0xff5040 : 0xff1a10) : this.night > 0.3 && !v.lightsOff ? 0xc8140c : 0x5a0f0c);
         else if (part.mat === 'head') col = c.set(0xfff4d6);
         else col = white;
-        P[part.mat].push(m, col, v);
+        P[part.pool].push(m, col, v, part.cells, wear);
+      }
+      if (!this.semantic) {
+        this.shadowLocal.makeScale(v.L + 1.1, 1, v.W + 1.1).setPosition(0, 0.08, 0);
+        const sm = this._m.multiplyMatrices(base, this.shadowLocal);
+        sm.elements[12] += SHADOW_SHIFT; sm.elements[14] += SHADOW_SHIFT;   // cast a little to the south-east
+        P.shadow.push(sm, c.set(0), v);
       }
       if (this.night > 0.15 && !v.lightsOff && !v.wreck && !this.semantic) {
         const len = v.rail ? 24 : v.type === 'bus' || v.type === 'truck' ? 18 : 15;
@@ -426,7 +381,7 @@ export class TrafficView {
   // Picking: nearest vehicle body or pedestrian torso along the ray.
   pick(raycaster) {
     if (!this.group.visible) return null;
-    const targets = [this.pools.paint, this.pools.torso, this.pools.limb, this.pools.glass];
+    const targets = [this.pools.paint, this.pools.cabin, this.pools.torso, this.pools.limb, this.pools.glass];
     let best = null;
     for (const pool of targets) {
       if (!pool.n) continue;

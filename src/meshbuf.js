@@ -76,10 +76,10 @@ export class MeshBuf {
   }
 
   // Convex planar face in any orientation (fan), wound so its normal points along
-  // `face` = {x, y, h} (east, north, up).
-  face(pts, face, f) {
+  // `face` = {x, y, h} (east, north, up). UVs default to metres (x + y, h); uvs overrides.
+  face(pts, face, f, uvs = null) {
     if (pts.length < 3) return;
-    const id = pts.map(p => this.v(p.x, p.y, p.h, p.x + p.y, p.h));
+    const id = pts.map((p, i) => this.v(p.x, p.y, p.h, uvs ? uvs[i][0] : p.x + p.y, uvs ? uvs[i][1] : p.h));
     const P = this.pos;
     for (let i = 1; i < pts.length - 1; i++) {
       const a = id[0], b = id[i], c = id[i + 1];

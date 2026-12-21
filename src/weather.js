@@ -18,7 +18,7 @@ function spec(key) {
   if (/^decal_(dirt|flowers|leaves)$/.test(key)) return { k: 0.4, puddle: false, bias: 0 };
   if (/^decal_/.test(key)) return { k: 1, puddle: true, bias: 0 };
   if (/^(facade_|roller_door)/.test(key)) return { k: 0.5, puddle: false, bias: 0 };
-  if (/^(dumpster_|wheelie_|container_|barrel_|vending_body|stand_|awning_|pallet|crate|cone|trash_bag|car_paint|car_glass|bike_|tyre)/.test(key)) return { k: 0.5, puddle: false, bias: 0 };
+  if (/^(dumpster_|wheelie_|container_|barrel_|vending_body|stand_|awning_|pallet|crate|cone|trash_bag|car_paint|car_glass|car_trim|bike_|tyre)/.test(key)) return { k: 0.5, puddle: false, bias: 0 };
   if (/^(roof_tiles|roof_hvac|ballast|sleeper|rail_steel|wall|fence|guard_rail|pole_metal|bench_wood|bin|bollard|hydrant|post_box|cabinet|ad_column|shelter_frame|sign_back|trunk)$/.test(key)) return { k: 0.6, puddle: false, bias: 0 };
   if (/^(ground|grass|forest_floor|farmland|sand|pitch|playground|hedge|foliage|foliage_conifer)$/.test(key)) return { k: 0.4, puddle: false, bias: 0 };
   return null;
@@ -179,8 +179,9 @@ export class Weather {
     const sp = spec(key);
     if (!sp || m.userData.wx) return;
     m.userData.wx = sp;
-    const shared = this.uniforms;
-    m.onBeforeCompile = sh => {
+    const shared = this.uniforms, prev = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => {
+      prev?.call(m, sh, r);
       Object.assign(sh.uniforms, shared, { uWxK: { value: sp.k }, uWxBias: { value: sp.bias }, uWxPuddleOn: { value: sp.puddle ? 1 : 0 } });
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vWxPos;\nvarying float vWxUp;')
@@ -190,7 +191,7 @@ export class Weather {
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + GLSL_SURFACE)
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + GLSL_REFLECT);
     };
-    m.customProgramCacheKey = () => 'wx1';
+    m.customProgramCacheKey = () => 'wx1' + (m.userData.skinKey ?? '');
     m.needsUpdate = true;
   }
 }

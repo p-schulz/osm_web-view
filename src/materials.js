@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { GRIT, drawNeon, NEON_COLOURS, vendingGlow } from './surfaces.js';
 import { CAR_COLOURS } from './traffic/sim.js';
+import { skinMaterial } from './traffic/skins.js';
 
 // Semantic colours follow Cityscapes / Mapillary Vistas where a class exists there.
 export const SEMANTIC = {
@@ -196,7 +197,8 @@ const LOOK = {
   decal_flowers:   { color: '#4f6e34', grit: 'decal', decal: 'flowers', unit: true, size: 128, rough: 0.9, blend: true },
   decal_leaves:    { color: '#8a5a2a', grit: 'decal', decal: 'leaves', unit: true, size: 128, rough: 0.9, blend: true },
   // Parked vehicles (same colours as the simulated traffic).
-  car_glass:     { color: '#1c2630', rough: 0.12, metal: 0.4 },
+  car_glass:     { color: '#1c2630', rough: 0.18, metal: 0.25 },
+  car_trim:      { color: '#232426', rough: 0.7 },
   car_tail:      { color: '#5a0f0c', rough: 0.4 },
   car_head:      { color: '#d9d4c4', rough: 0.3 },
   tyre:          { color: '#161718', rough: 0.85 },
@@ -219,7 +221,7 @@ const LOOK = {
   marking_yellow:{ color: '#e0b21a', rough: 0.6 },
 };
 // Parked car paints: the simulated traffic's colours.
-for (const [i, c] of CAR_COLOURS.entries()) LOOK['car_paint_' + i] = { color: '#' + c.toString(16).padStart(6, '0'), rough: 0.35, metal: 0.45 };
+for (const [i, c] of CAR_COLOURS.entries()) LOOK['car_paint_' + i] = { color: '#' + c.toString(16).padStart(6, '0'), rough: 0.5, metal: 0.12 };
 
 
 function rng(seed) {
@@ -585,6 +587,8 @@ export function realisticMaterial(key) {
     }
     m.emissiveMap = cache.get('vending_glow'); m.emissive.set('#fff4dc'); m.emissiveIntensity = 0.3;
   }
+  // Parked cars: UVs into the painted vehicle atlas (src/traffic/skins.js).
+  if (/^car_(paint_\d+|glass|trim)$/.test(key)) skinMaterial(m);
   m.name = key;
   return m;
 }

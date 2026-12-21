@@ -13,6 +13,7 @@
 // and leaning against facades at the back of sidewalks.
 
 import { VEHICLE_TYPES, CAR_COLOURS } from './traffic/sim.js';
+import { vehicleShape, partFaces, atlasUV, CELL } from './traffic/shapes.js';
 import { pointInRing } from './network.js';
 
 const hash = (a, b = 0, c = 0) => {
@@ -50,21 +51,27 @@ function beam(ms, group, mat, A, B, w, f) {
   }
 }
 
-// Parked car or van, the same shape as the simulated vehicles (src/traffic/view.js).
+// Parked car or van: the shapes of the simulated vehicles (src/traffic/shapes.js) with UVs
+// into the vehicle texture atlas, so the viewer paints them the same way. Paint takes the
+// car's colour material; glass and trim have their own. Mirrors are left out.
+const STATIC_CELL = { paint: CELL.plain, glass: CELL.car_win_side, dark: CELL.plain_dark };
 export function carMesh(ms, c, yaw, h, type, L, colour, f) {
   const ty = VEHICLE_TYPES[type], W = ty.W, H = ty.H;
   const u = { x: Math.cos(yaw), y: Math.sin(yaw) };
   const paint = 'car_paint_' + colour;
   const at = (cx, cz) => ({ x: c.x + u.x * cx + u.y * cz, y: c.y + u.y * cx - u.x * cz });
   const B = (mat, cx, cy, cz, sx, sy, sz) => lbox(ms, 'car', mat, at(cx, cz), u, sx, sz, h + cy - sy / 2, h + cy + sy / 2, f);
-  if (type === 'van') {
-    B(paint, -0.06 * L, (0.3 + H) / 2, 0, 0.88 * L, H - 0.3, W);
-    B(paint, 0.41 * L, 0.66, 0, 0.18 * L, 0.72, W * 0.98);
-    B('car_glass', 0.22 * L, 1.42, 0, 0.3 * L, 0.5, W + 0.02);
-  } else {
-    B(paint, 0, 0.52, 0, L, 0.5, W);
-    B('car_glass', -0.06 * L, (0.77 + H - 0.07) / 2, 0, 0.52 * L, H - 0.07 - 0.77, W * 0.88);
-    B(paint, -0.07 * L, H - 0.035, 0, 0.47 * L, 0.07, W * 0.84);
+  const id = Math.round(c.x * 7 + c.y * 13) >>> 0;
+  for (const p of vehicleShape({ type, L, W, H, id })) {
+    if (!(p.mat in STATIC_CELL) || (p.mat === 'dark' && p.sx < 0.15 && p.sz < 0.2)) continue;
+    const mat = p.mat === 'paint' ? paint : p.mat === 'glass' ? 'car_glass' : 'car_trim';
+    const buf = ms.get('car', mat);
+    for (const F of partFaces(p)) {
+      const cell = p.cells[F.face] >= 0 ? p.cells[F.face] : STATIC_CELL[p.mat];
+      const pts = F.pts.map(([x, y, z]) => ({ ...at(x, z), h: h + y }));
+      const [nx, ny, nz] = F.normal;
+      buf.face(pts, { x: u.x * nx + u.y * nz, y: u.y * nx - u.x * nz, h: ny }, f, F.pts.map(q => atlasUV(cell, q[3], q[4])));
+    }
   }
   // Light strips as flat panels on the rear and front faces (2 triangles each).
   const ly = type === 'car' ? 0.68 : 0.9;

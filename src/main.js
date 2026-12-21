@@ -376,6 +376,7 @@ function startTraffic() {
   selected = null;
   trafficView.select(null);
   trafficView.setGraph(T);
+  trafficView.setStaticShadows(state.result?.objects?.parked ?? []);
   sim = T && T.paths.length ? new TrafficSim(T, simOpts()) : null;
   $('tRestart').disabled = $('tCsv').disabled = !sim;
   $('btn-play').disabled = !state.result;
@@ -395,7 +396,7 @@ viewer.onTick = () => {
   const now = performance.now();
   const dt = Math.min(0.1, (now - lastTick) / 1000);
   lastTick = now;
-  if (!sim) return;
+  if (!sim) { trafficView.update(null, 1); return; }
   const speed = +$('tSpeed').value;
   if (speed > 0) sim.step(dt * speed);
   trafficView.update(sim, speed > 0 ? sim.alpha : 1);

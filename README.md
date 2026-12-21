@@ -498,6 +498,35 @@ draws it with instanced meshes (`src/traffic/view.js`). Panel: *Traffic*.
 - **Cost.** Monaco ±600 m with about 300 vehicles and 900 pedestrians simulates 300 s in
   about 5 s in Node, about 1.5 % of a core at real time.
 
+## Vehicle textures
+
+Every vehicle (traffic, trams and trains, parked cars, the free-roam police cars and the tank)
+wears one procedurally painted texture atlas (`src/traffic/skins.js`, 2048 × 2048, painted in
+the browser at load in about 0.2 s). The style is original, hand-painted and worn, in the
+spirit of late-1990s game cars; nothing comes from an existing game.
+- **Shapes** (`src/traffic/shapes.js`, shared by the renderer and the generator). Cars have a
+  sloped cabin (windscreen, rear window and side glass set in from the body), a roof panel,
+  bumpers and mirrors; vans, buses, trucks, rail cars and the tank keep their boxes. Each face
+  of a part shows one atlas cell: sides, front, back and top have their own drawings.
+- **Painting.** Panel seams, door handles and creases, wheel arches, rubber and chrome trim,
+  head, tail and indicator lamps, number plates without text, grilles, louvres, roof vents,
+  window rows with pillars and reflections. Shading is painted on: lighter at the top, ambient
+  occlusion along the bottom, darker panel edges on roofs and bonnets. Cars come in two body
+  styles; police cars have their own livery; freight wagons carry abstract spray paint and an
+  open load of coal; the tank is camouflaged.
+- **Mask.** A second image marks paint (tinted with the vehicle colour), where dirt collects
+  (low on the sides, along the seams, in streaks under windows) and where rust shows (around
+  the wheel arches and along the sills). Each vehicle has its own dirt and rust level from its
+  id: trucks, locomotives and wagons are dirtier and rustier, police cars clean, wrecks burnt
+  black. Dirt and rust also make the surface rougher and less metallic.
+- **Shadows.** A soft shadow lies on the ground under every vehicle, offset a little to the
+  south-east, and under the generator's static parked cars while their layer is shown.
+- **Parked cars** in the mesh use the same shapes with UVs into the atlas (materials
+  `car_paint_*`, `car_glass` and the new `car_trim` for bumpers). The exports keep plain
+  colours (no textures), as for every other material; the UVs are there for your own atlas.
+  The new shapes add about 20 triangles per parked car.
+- **Semantic view** is unchanged: flat class colours, no textures and no shadows.
+
 ## Free roam
 
 `play.html` is a separate viewer for walking and driving through the generated area. Open it
@@ -1029,6 +1058,10 @@ district overlay, and in free roam checks the time key, the weather key and the 
   escapes or water tanks. Rebar shows only in the bridge texture. Neon signs use the wall closest
   to the shop, which can be a side or back wall. Signs for shops inside large malls can cluster
   on one wall.
+- **Vehicle textures.** One drawing per vehicle type and face: cars of a type differ by
+  colour, body style (two for cars), dirt and rust, not by their artwork. The atlas runs at
+  about 30-60 pixels per metre on cars and 10-20 on long rail cars. There are no reflections
+  (no environment map) and no damage decals; wrecks are darkened, not deformed.
 - **Free roam.** Keyboard only. Simulated vehicles are not pushed by collisions; they run on
   their lanes. Poles, fences and parapets do not collide. In the top-down perspective tall
   objects lean away from the screen centre. Money is not saved between sessions.
