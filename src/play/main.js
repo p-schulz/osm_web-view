@@ -223,6 +223,7 @@ const MAP = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 
 window.addEventListener('keydown', e => {
   if (!game.running || e.target.closest?.('input, select')) return;
   const k = MAP[e.code];
+  if (e.code === 'Space' && !e.repeat && game.player?.mode === 'foot' && !game.classic?.frozen) game.player.jump();
   if (k) { keys[k] = true; e.preventDefault(); return; }
   if (e.repeat) return;
   if (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Enter') {
@@ -352,6 +353,7 @@ viewer.onTick = () => {
   }
   C.update(dt, (x, y, ex) => boxesNear(x, y, 25, ex));
   p.impacts.length = 0;
+  p.landed = 0;
   game.jobs.update(dt);
   game.fx.update(dt);
   for (let i = game.fading.length - 1; i >= 0; i--) { const v = game.fading[i]; v.out += dt; if (v.out >= 1.2) game.fading.splice(i, 1); }
@@ -540,6 +542,13 @@ function buildMinimap() {
       for (let i = 0; i < P.pts.length; i += 3) (i ? ctx.lineTo : ctx.moveTo).call(ctx, X(P.pts[i]), Y(P.pts[i + 1]));
       ctx.stroke();
     }
+  }
+  // Roof stairs.
+  ctx.strokeStyle = '#d2b04c'; ctx.lineWidth = Math.max(2, 1.6 * k);
+  for (const s of result.objects?.stairs ?? []) {
+    ctx.beginPath();
+    s.path.forEach((q, i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, X(q.x), Y(q.y)));
+    ctx.stroke();
   }
   // District borders and names.
   const D = result.districts;

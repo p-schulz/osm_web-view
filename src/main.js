@@ -37,7 +37,7 @@ const state = {
 };
 
 const OPT_IDS = ['inferSidewalks', 'builtUpOnly', 'sidewalkWidth', 'curbHeight', 'markings', 'parking', 'inferParking', 'controls', 'crossings',
-  'includePaths', 'includeAreas', 'railways', 'railDetail', 'buildings', 'landuse', 'landcover', 'trees', 'furniture', 'signs', 'decals', 'shopSigns', 'urbanGround', 'parkedVehicles', 'props', 'propDensity', 'districts', 'elevateBridges', 'bridgeStructures', 'includeTunnels',
+  'includePaths', 'includeAreas', 'railways', 'railDetail', 'buildings', 'roofStairs', 'landuse', 'landcover', 'trees', 'furniture', 'signs', 'decals', 'shopSigns', 'urbanGround', 'parkedVehicles', 'props', 'propDensity', 'districts', 'elevateBridges', 'bridgeStructures', 'includeTunnels',
   'terrain', 'ground', 'markingStyle', 'drivingSide'];
 
 function readOpts() {

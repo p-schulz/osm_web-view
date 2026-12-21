@@ -225,7 +225,8 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
   };
   const bGrid = new Map();
   const bKey = (i, j) => i * 100003 + j;
-  for (const fp of net.footprints) {
+  // Buildings and their roof stairs.
+  for (const fp of [...net.footprints, ...(net.stairFootprints ?? [])]) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const q of fp.outer) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }
     for (let i = Math.floor(x0 / 25); i <= Math.floor(x1 / 25); i++) for (let j = Math.floor(y0 / 25); j <= Math.floor(y1 / 25); j++) {

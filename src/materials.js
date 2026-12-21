@@ -22,6 +22,7 @@ export const SEMANTIC = {
   bridge: [150, 100, 100],
   rail: [230, 150, 140],
   building: [70, 70, 70],
+  stairs: [70, 70, 70],           // part of the building
   ground: [152, 251, 152],
   curb_shadow: [128, 64, 128],    // part of the road surface
   signage: [240, 0, 160],         // own colour (shop signs)
@@ -60,6 +61,7 @@ export const GROUP_LABELS = {
   bridge: 'Bridge structure',
   rail: 'Railway track',
   building: 'Buildings',
+  stairs: 'Roof stairs',
   curb_shadow: 'Curb shadows',
   signage: 'Shop signs',
   landuse: 'Land use (green)',
@@ -199,6 +201,7 @@ const LOOK = {
   // Parked vehicles (same colours as the simulated traffic).
   car_glass:     { color: '#1c2630', rough: 0.18, metal: 0.25 },
   car_trim:      { color: '#232426', rough: 0.7 },
+  stair_steel:   { color: '#4f5753', grit: 'paintedMetal', tileU: 2, tileV: 1.2, w: 256, h: 160, rough: 0.6, metal: 0.35 },
   car_tail:      { color: '#5a0f0c', rough: 0.4 },
   car_head:      { color: '#d9d4c4', rough: 0.3 },
   tyre:          { color: '#161718', rough: 0.85 },

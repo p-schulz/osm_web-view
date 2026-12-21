@@ -14,6 +14,7 @@ import { makeBundle, readInput } from '../src/bundle.js';
 import { syntheticOSM, ORIGIN } from './synthetic.mjs';
 import { TrafficSim, DT } from '../src/traffic/sim.js';
 import { WorldGrid } from '../src/play/world.js';
+import { Player } from '../src/play/player.js';
 import { pointInRing } from '../src/network.js';
 import { districtIdAt, districtChain } from '../src/districts.js';
 import { sunPosition, sunTimes, dayOfYear, presetHour } from '../src/sun.js';
@@ -100,6 +101,7 @@ for (const c of cases) {
   console.log(`  network json: ${json.edges.length} edges, ${json.junctions.length} junctions`);
   check(tris > 0, 'no triangles');
   check(downFacing === 0, 'down-facing horizontal triangles');
+  if (out.objects?.stairs) stairChecks(c, out);
   check(degenerate / Math.max(tris, 1) < 0.02, 'too many degenerate triangles');
 
   if (c.name === 'synthetic') {
@@ -382,6 +384,59 @@ function landscapeChecks(c, out, net) {
   if (!net.terrain) check(W.blocked(-292, -260, at(-292, -260)), 'sea not blocked');
   check(W.blocked(pts[0], pts[1], at(pts[0], pts[1])), 'tree trunk not blocked');
   check(!W.blocked(0, -60, at(0, -60)) && !W.blocked(-250, 51, at(-250, 51)), 'road or playground blocked');
+}
+
+// Roof stairs and moving on foot in free roam: a walker follows every stair (all of them
+// in each case) from its foot to the roof with the free-roam physics and grid; a jump lands where
+// it started; walking off a roof falls to the ground and reports the drop.
+function stairChecks(c, out) {
+  const S = out.objects.stairs;
+  const W = new WorldGrid(out.meshes, c.half, out.objects);
+  let climbed = 0, fallOk = null, steps = 0;
+  const list = S;
+  const walkTo = (p, tgt, maxT) => {
+    for (let t = 0; t < maxT; t += 0.02) {
+      p.yaw = Math.atan2(tgt.y - p.y, tgt.x - p.x);
+      p.update(0.02, { up: true }, []);
+      if (Math.hypot(tgt.x - p.x, tgt.y - p.y) < 0.35) return true;
+    }
+    return false;
+  };
+  for (const s of list) {
+    const P = s.path, p = new Player(W, P[0].x, P[0].y, 0);
+    p.h = W.height(P[0].x, P[0].y, P[0].h, 0.5);
+    let ok = true;
+    for (let k = 1; k < P.length && ok; k++) ok = walkTo(p, P[k], 30);
+    const end = P[P.length - 1];
+    ok = ok && walkTo(p, { x: end.x + s.into.x * 3, y: end.y + s.into.y * 3 }, 10) && p.h > s.roof - 0.3 && p.h < s.roof + 0.8;
+    if (ok) climbed++;
+    else if (process.env.STAIR_DEBUG) console.log('   stuck', JSON.stringify({ b: s.building, at: [+p.x.toFixed(1), +p.y.toFixed(1), +p.h.toFixed(2)], air: p.air, roof: s.roof, path: P.map(q => [+q.x.toFixed(1), +q.y.toFixed(1), +q.h.toFixed(1)]), blk: W.block[W.idx(p.x + Math.cos(p.yaw) * 0.1, p.y + Math.sin(p.yaw) * 0.1)], ground: +W.height(P[0].x, P[0].y, P[0].h, 0.5).toFixed(2) }));
+    for (let i = 0; i < P.length - 1; i++) steps = Math.max(steps, (P[i + 1].h - P[i].h) / Math.max(0.1, Math.hypot(P[i + 1].x - P[i].x, P[i + 1].y - P[i].y)));
+    // Off the open side of the top landing: a fall to the ground, reported as the drop.
+    if (ok && fallOk === null) {
+      const L = P[P.length - 1], q = new Player(W, L.x, L.y, Math.atan2(-s.into.y, -s.into.x));
+      q.h = L.h; q.landed = 0;
+      for (let t = 0; t < 6 && !(q.landed > 0); t += 0.02) q.update(0.02, { up: true, run: true }, []);
+      const ground = W.height(q.x, q.y, 0, 50);
+      fallOk = q.landed > 2 && !q.air && q.h < L.h - 2 ? q.landed : false;   // onto the ground or a lower roof
+      void ground;
+    }
+  }
+  // A jump on flat ground.
+  const g = c.name.startsWith('synthetic') ? { x: 0, y: -60 } : { x: list[0]?.path[0].x ?? 0, y: list[0]?.path[0].y ?? 0 };
+  const j = new Player(W, g.x, g.y, 0), h0 = j.h;
+  j.jump();
+  let apex = h0, tAir = 0;
+  for (let t = 0; t < 2 && j.air; t += 0.02) { j.update(0.02, {}, []); apex = Math.max(apex, j.h); tAir = t + 0.02; }
+  const tris = out.stats.roofStairTris;
+  console.log(`  roof stairs: ${S.length} (${tris} triangles), ${climbed}/${list.length} climbed to the roof, steepest ${(Math.atan(steps) * 180 / Math.PI).toFixed(0)} deg; ` +
+    `fall off a roof ${fallOk === null ? '-' : fallOk ? fallOk.toFixed(1) + ' m' : 'failed'}; jump ${(apex - h0).toFixed(2)} m high, ${tAir.toFixed(2)} s in the air`);
+  check(climbed === list.length, `roof stairs climbable (${climbed}/${list.length})`);
+  check(steps < 0.85, 'roof stairs too steep');
+  check(fallOk !== false, 'falling off a roof');
+  check(Math.abs(apex - h0 - 1.08) < 0.1 && !j.air && Math.abs(j.h - h0) < 0.05 && tAir > 0.8 && tAir < 1.1, 'jump height and landing');
+  if (c.name === 'synthetic') check(S.length >= 1, 'synthetic set has roof stairs');
+  if (c.name === 'monaco') check(S.length > 60 && tris / S.length < 400, `Monaco roof stairs (${S.length}, ${tris} triangles)`);
 }
 
 // Sea from the coastline (Monaco): south-east corner water, north-west land; on terrain the

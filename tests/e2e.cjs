@@ -276,7 +276,29 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   ok(tank.car === 'tank' && tank.heat >= 3 && Math.abs(tank.turret) > 0.05 && tank.fired > 0, `tank ${JSON.stringify(tank)}`);
   await play.keyboard.press('KeyK');
   ok(await play.evaluate(() => window.__game.classic.on), 'classic mode stays on while in the tank');
-  console.log(`jobs and classic mode: earned $${paid.money}, tank at ${cl.tank?.where} (${cl.tank?.x}, ${cl.tank?.y}), ${pol.units} police unit(s), ${ring.rail} trains/trams running`);
+  // Out of the tank: jump (Space), then onto a roof from the top of its stairs.
+  await play.evaluate(() => { const p = window.__game.player; p.vx = p.vy = 0; });
+  await play.keyboard.press('KeyE');
+  await play.waitForFunction(() => window.__game.player.mode === 'foot', null, { timeout: 10000 }).catch(() => {});
+  const h0 = await play.evaluate(() => window.__game.player.h);
+  await play.keyboard.press('Space');
+  const jumped = await play.waitForFunction(() => window.__game.player.air, null, { timeout: 5000 }).then(() => true).catch(() => false);
+  await play.waitForFunction(() => !window.__game.player.air, null, { timeout: 20000 }).catch(() => {});
+  const jump = await play.evaluate(h0 => ({ air: window.__game.player.air, dh: window.__game.player.h - h0 }), h0);
+  ok(jumped && !jump.air && Math.abs(jump.dh) < 0.3, `jump ${JSON.stringify({ jumped, ...jump })}`);
+  const roof = await play.evaluate(() => {
+    const g = window.__game, s = g.result.objects.stairs?.[0], p = g.player;
+    if (!s) return null;
+    const L = s.path[s.path.length - 1];
+    p.x = L.x; p.y = L.y; p.h = L.h; p.air = false; p.yaw = Math.atan2(s.into.y, s.into.x);
+    return { n: g.result.objects.stairs.length, roof: s.roof, x: L.x, y: L.y };
+  });
+  await play.keyboard.down('KeyW');
+  await play.waitForFunction(r => { const p = window.__game.player; return Math.hypot(p.x - r.x, p.y - r.y) > 2.5; }, roof ?? { x: 0, y: 0 }, { timeout: 30000 }).catch(() => {});
+  await play.keyboard.up('KeyW');
+  const onRoof = await play.evaluate(() => ({ h: window.__game.player.h, air: window.__game.player.air }));
+  ok(roof && roof.n >= 1 && !onRoof.air && onRoof.h > roof.roof - 0.3 && onRoof.h < roof.roof + 0.8, `onto the roof from the stairs ${JSON.stringify([roof, onRoof])}`);
+  console.log(`jobs and classic mode: earned $${paid.money}, tank at ${cl.tank?.where} (${cl.tank?.x}, ${cl.tank?.y}), ${pol.units} police unit(s), ${ring.rail} trains/trams running; ${roof?.n} roof stairs, on a roof at ${onRoof.h.toFixed(1)} m`);
   await play.close();
 
   // Bundle round trip, offline: a fresh page with all network blocked rebuilds the same mesh.

@@ -13,6 +13,7 @@ import earcut from '../vendor/earcut.js';
 import { parseLength } from './profile.js';
 import { convexHull, polygonArea, frames, offsetPts, SegmentGrid, closestOnSegment } from './geom.js';
 import { disc, rect } from './decals.js';
+import { planStairs, emitStairs, stairPath, landingPoly } from './stairs.js';
 
 export const LEVEL_H = 3.0;
 
@@ -28,6 +29,8 @@ const TYPE = {
 };
 const PITCHED_BY_DEFAULT = new Set(['house', 'detached', 'semidetached_house', 'terrace', 'bungalow', 'farm', 'cabin', 'church', 'chapel', 'barn', 'farm_auxiliary']);
 const INDUSTRIAL = new Set(['industrial', 'warehouse', 'manufacture', 'hangar', 'garage', 'garages', 'shed', 'service', 'barn', 'farm_auxiliary', 'container', 'transformer_tower']);
+// Small or special buildings get no roof stairs.
+const NO_STAIRS = new Set(['garage', 'garages', 'carport', 'shed', 'hut', 'kiosk', 'container', 'toilets', 'roof', 'transformer_tower', 'service', 'cabin', 'church', 'cathedral', 'chapel', 'mosque', 'temple', 'synagogue']);
 const COMMERCIAL = new Set(['commercial', 'retail', 'office', 'supermarket', 'hotel', 'school', 'university', 'college', 'hospital', 'public', 'civic', 'government', 'train_station', 'parking']);
 
 const hash = id => { let x = Math.abs(id | 0) * 2654435761 >>> 0; x ^= x >>> 15; return (x >>> 0) / 4294967296; };
@@ -148,10 +151,72 @@ export function emitBuildings(ms, net, o, feat, groundAt, counts) {
     return c;
   };
   const partC = parts.map(f => centroid(f.outer));
+  // Roof stairs: where they may stand (no other building, road, earlier stairs, the edge).
+  net.stairs = []; net.stairFootprints = [];
+  if (o.roofStairs !== false) {
+    const fGrid = new Map(), K = (i, j) => i * 100003 + j;
+    for (const fp of fps) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const q of fp.outer) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }
+      for (let i = Math.floor(x0 / 25); i <= Math.floor(x1 / 25); i++) for (let j = Math.floor(y0 / 25); j <= Math.floor(y1 / 25); j++) {
+        if (!fGrid.has(K(i, j))) fGrid.set(K(i, j), []);
+        fGrid.get(K(i, j)).push(fp);
+      }
+    }
+    const rGrid = new SegmentGrid(30);
+    for (const e of net.road.edges) for (let k = 0; k < e.pts.length - 1; k++) rGrid.insert(e.pts[k], e.pts[k + 1], Math.max(e.prof.hwL ?? 3, e.prof.hwR ?? 3) + 0.4);
+    for (const e of net.path?.edges ?? []) for (let k = 0; k < e.pts.length - 1; k++) rGrid.insert(e.pts[k], e.pts[k + 1], Math.max(e.prof?.hwL ?? 1, e.prof?.hwR ?? 1) + 0.4);
+    const taken = new Map();
+    o._stairs = {
+      fGrid, rGrid, taken, half: net.half, out: net.stairs, fps: net.stairFootprints, cand: [],
+      // Inside another building or within 0.8 m of its walls (free roam's 1 m cells).
+      inOther: (p, own) => (fGrid.get(K(Math.floor(p.x / 25), Math.floor(p.y / 25))) ?? []).some(fp => {
+        if (fp === own) return false;
+        if (inside(p, fp.outer)) return true;
+        for (let i = 0, j = fp.outer.length - 1; i < fp.outer.length; j = i++) {
+          const c = closestOnSegment(p, fp.outer[j], fp.outer[i]);
+          if (Math.hypot(c.x - p.x, c.y - p.y) < 0.8) return true;
+        }
+        return false;
+      }),
+      nearRoad: p => [...rGrid.query(p, 15)].some(it => { const c = closestOnSegment(p, it.a, it.b); return Math.hypot(c.x - p.x, c.y - p.y) < it.data; }),
+      nearStairs: p => (taken.get(K(Math.floor(p.x / 4), Math.floor(p.y / 4))) ?? []).some(q => Math.hypot(q.x - p.x, q.y - p.y) < 1.6),
+      mark: p => { for (const [di, dj] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) { const k = K(Math.floor(p.x / 4) + di, Math.floor(p.y / 4) + dj); if (!taken.has(k)) taken.set(k, []); taken.get(k).push(p); } },
+      inside,
+    };
+  }
   for (const fp of fps) {
     if (!fp.part && parts.length && partC.some(c => inside(c, fp.outer))) { counts.buildingOutlinesReplaced++; continue; }
     emitOne(ms, fp, buildingSpec(fp), o, feat, groundAt, counts);
   }
+}
+
+// Roof stairs for the candidates collected while building, on the walkable surface that the
+// generator has by then (ground mesh, roads, sidewalks): groundAt(x, y).
+export function emitRoofStairs(ms, o, groundAt, counts, footAt = groundAt) {
+  const S = o._stairs;
+  if (!S) return;
+  for (const { outer, top, parapet, fp, fB } of S.cand) {
+    const plan = planStairs(outer, top, parapet, {
+      groundAt, footAt, roadNear: o._roadNear ?? (() => null), inOwn: p => S.inside(p, outer),
+      roofFree: p => !(fp._units ?? []).some(u => Math.hypot(u.x - p.x, u.y - p.y) < u.r + 0.9),
+      free: p => Math.abs(p.x) < S.half - 3 && Math.abs(p.y) < S.half - 3 && !S.inOther(p, fp) && !S.nearRoad(p) && !S.nearStairs(p),
+    });
+    if (!plan) continue;
+    counts.roofStairTris = (counts.roofStairTris ?? 0) + emitStairs(ms.get('stairs', 'stair_steel'), plan, footAt, fB);
+    counts.roofStairs = (counts.roofStairs ?? 0) + 1;
+    const path = stairPath(plan);
+    for (let i = 0; i < path.length - 1; i++) for (let t = 0; t <= 1; t += 0.25) S.mark({ x: path[i].x + (path[i + 1].x - path[i].x) * t, y: path[i].y + (path[i + 1].y - path[i].y) * t });
+    const LT = plan.landings[plan.landings.length - 1];
+    S.out.push({ path, top, roof: top, building: fp.osm.id, into: { x: -LT.nrm.x, y: -LT.nrm.y } });
+    // Their outlines keep trees, props and parked cars away.
+    for (const F of plan.flights) {
+      const a = F.from, b = F.to, n = F.nrm, w = 0.85;
+      S.fps.push({ outer: [{ x: a.x + n.x * w, y: a.y + n.y * w }, { x: b.x + n.x * w, y: b.y + n.y * w }, { x: b.x - n.x * w, y: b.y - n.y * w }, { x: a.x - n.x * w, y: a.y - n.y * w }] });
+    }
+    for (const L of plan.landings) S.fps.push({ outer: landingPoly(L) });
+  }
+  S.cand = [];
 }
 
 // Facade by building type, varied per building (deterministic by OSM id).
@@ -182,13 +247,15 @@ function unitBox(buf, c, u, L, W, h0, h1, f) {
 // a helipad on tall buildings. Positions are deterministic per building.
 function rooftop(ms, fp, outer, top, height, wallBuf, f, counts) {
   const area = Math.abs(polygonArea(outer));
-  if (area < 40) return;
+  if (area < 40) return 0;
   const ring = [...outer, outer[0]];
   const fr = frames(ring);
   const inner = offsetPts(ring, fr, 0.3);
   const innerArea = Math.abs(polygonArea(inner.slice(0, -1)));
   const H = 0.7;
+  let parapet = 0;
   if (innerArea > area * 0.5) {
+    parapet = H;
     wallBuf.wall(ring, ring.map(() => top + H), ring.map(() => top), -1, f);
     const par = ms.get('building', 'parapet');
     par.wall(inner, inner.map(() => top + H), inner.map(() => top), 1, f);
@@ -206,8 +273,9 @@ function rooftop(ms, fp, outer, top, height, wallBuf, f, counts) {
     return c;
   };
   const box = obb(outer);
-  if (!box) return;
+  if (!box) return parapet;
   const placed = [];
+  fp._units = placed;    // rooftop equipment, kept clear of the roof stairs' landing
   const id = fp.osm.id;
   const free = (p, r) => placed.every(q => Math.hypot(q.x - p.x, q.y - p.y) > q.r + r + 0.8);
   const spot = (r, k0) => {
@@ -241,6 +309,7 @@ function rooftop(ms, fp, outer, top, height, wallBuf, f, counts) {
     disc(ms.get('building', 'roof_fan'), p.x, p.y, top + 0.45, 0.75, f, 0, 8);
     counts.rooftopUnits++;
   }
+  return parapet;
 }
 
 // Roller door on the wall facing the street (hazard frame on industrial buildings).
@@ -355,7 +424,14 @@ function emitOne(ms, fp, spec, o, feat, groundAt, counts) {
       if (door(ms, outer, base, wallTop, groundAt, o._roadNear ?? (() => null), !/^(garage|garages)$/.test(spec.type), fB)) counts.doors++;
     }
   }
-  if (!planes && o.decals !== false && !holes.length) rooftop(ms, fp, outer, top, top - gMin, wallBuf, fB, counts);
+  const parapet = !planes && o.decals !== false && !holes.length ? rooftop(ms, fp, outer, top, top - gMin, wallBuf, fB, counts) : 0;
+  // Exterior stairs up to a flat roof, on the side away from the street: planned once the
+  // ground is built (emitRoofStairs).
+  const S = o._stairs;
+  const roofArea = Math.abs(polygonArea(outer));
+  if (S && !planes && !holes.length && !fp.part && !NO_STAIRS.has(spec.type) && top - gMin <= 32 && roofArea >= 40 && (roofArea >= 1500 || hash(fp.osm.id * 13 + 5) < 0.4)) {
+    S.cand.push({ outer, top, parapet, fp, fB });
+  }
 
   // Roof: flat cap with holes, or one piece per plane.
   if (!planes) {

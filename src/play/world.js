@@ -1,6 +1,8 @@
 // Walkable surface heights and building blocking, rasterised from the generated meshes.
 // Two height layers per cell (lowest and highest walkable surface) keep bridges and the
 // roads beneath them apart: a query picks the layer closest to the current height.
+// Building roofs are walkable from above (the walls block from below), and roof stairs are
+// walkable on foot only (footOnly; vehicles treat them as solid).
 
 const WALKABLE = new Set(['road', 'junction', 'parking', 'sidewalk', 'path', 'cycleway', 'bus_lane',
   'pedestrian_area', 'island', 'ground', 'crossing', 'landcover', 'parking_lot', 'landuse', 'landuse_paved']);
@@ -17,13 +19,16 @@ export class WorldGrid {
     this.block = new Float32Array(N).fill(-Infinity);
     this.water = new Float32Array(N).fill(NaN);
     this.paved = new Uint8Array(N);
+    this.footOnly = new Uint8Array(N);
     for (const m of meshes) {
       if (WALKABLE.has(m.group)) this.raster(m, /^(ground|landcover|landuse|landuse_paved)$/.test(m.group) ? true : 'paved');
-      else if (m.group === 'building') this.raster(m, false);
+      else if (m.group === 'stairs') this.rasterStairs(m);
+      else if (m.group === 'building') { this.raster(m, false); this.raster(m, 'roof'); }
       else if (m.group === 'water') this.raster(m, 'water');
     }
+    this.finishStairs();
     // Water without a deck above it (bridges keep their surface) is out of bounds.
-    for (let k = 0; k < N; k++) if (!Number.isNaN(this.water[k]) && !this.paved[k] && !(this.top[k] > this.water[k] + 0.5)) this.block[k] = SOLID;
+    for (let k = 0; k < N; k++) if (!Number.isNaN(this.water[k]) && !this.paved[k] && !this.footOnly[k] && !(this.top[k] > this.water[k] + 0.5)) this.block[k] = SOLID;
     if (objects) this.addObjects(objects);
   }
 
@@ -35,7 +40,7 @@ export class WorldGrid {
       for (let yy = y - R; yy <= y + R + 1e-6; yy += c * 0.5) for (let xx = x - R; xx <= x + R + 1e-6; xx += c * 0.5) {
         if (Math.hypot(xx - x, yy - y) > R) continue;
         const k = this.idx(xx, yy);
-        if (k >= 0) this.block[k] = SOLID;
+        if (k >= 0 && !this.footOnly[k]) this.block[k] = SOLID;   // roof stairs stay passable
       }
     };
     for (let i = 0; i < points.length; i += 3) mark(points[i], points[i + 1], points[i + 2]);
@@ -53,6 +58,42 @@ export class WorldGrid {
     const i = Math.round((x + this.half) / this.cell), j = Math.round((y + this.half) / this.cell);
     if (i < 0 || j < 0 || i >= this.n || j >= this.n) return -1;
     return j * this.n + i;
+  }
+
+  // Stairs are narrow and steep: sample their treads every 0.25 m and give each touched cell
+  // the mean height of its samples (no cell beside or under a flight is missed).
+  rasterStairs(m) {
+    const P = m.positions, I = m.indices, N = this.n * this.n;
+    this.stSum ??= new Float32Array(N); this.stCnt ??= new Uint16Array(N);
+    for (let t = 0; t < I.length; t += 3) {
+      const a = I[t] * 3, b = I[t + 1] * 3, d = I[t + 2] * 3;
+      const ax = P[a], ay = -P[a + 2], ah = P[a + 1], bx = P[b], by = -P[b + 2], bh = P[b + 1], cx = P[d], cy = -P[d + 2], ch = P[d + 1];
+      const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+      if (Math.abs(area) < 1e-6) continue;
+      const ex = bx - ax, ez = P[b + 2] - P[a + 2], fx = cx - ax, fz = P[d + 2] - P[a + 2];
+      const ny = ez * fx - ex * fz, len = Math.hypot(ny, (bh - ah) * fz - ez * (ch - ah), ex * (ch - ah) - (bh - ah) * fx);
+      if (ny < 0.35 * len) continue;
+      // A fixed lattice (cell centres of 0.25 m), so abutting treads share the samples.
+      const X0 = Math.floor(Math.min(ax, bx, cx) / 0.25) * 0.25 + 0.125, Y0 = Math.floor(Math.min(ay, by, cy) / 0.25) * 0.25 + 0.125;
+      for (let y = Y0; y <= Math.max(ay, by, cy); y += 0.25) for (let x = X0; x <= Math.max(ax, bx, cx); x += 0.25) {
+        const w1 = ((bx - x) * (cy - y) - (cx - x) * (by - y)) / area, w2 = ((cx - x) * (ay - y) - (ax - x) * (cy - y)) / area, w3 = 1 - w1 - w2;
+        if (w1 < -1e-6 || w2 < -1e-6 || w3 < -1e-6) continue;
+        const k = this.idx(x, y);
+        if (k < 0) continue;
+        this.stSum[k] += w1 * ah + w2 * bh + w3 * ch; this.stCnt[k]++;
+      }
+    }
+  }
+  finishStairs() {
+    if (!this.stCnt) return;
+    for (let k = 0; k < this.stCnt.length; k++) {
+      if (!this.stCnt[k]) continue;
+      const h = this.stSum[k] / this.stCnt[k];
+      this.footOnly[k] = 1;
+      if (!(h <= this.top[k])) this.top[k] = h;
+      if (!(h >= this.low[k])) this.low[k] = h;
+    }
+    this.stSum = this.stCnt = null;
   }
 
   // Upward-facing triangles; positions are three.js coordinates (x, h, -y).
@@ -84,6 +125,7 @@ export class WorldGrid {
           if (walk === 'water') { if (!(h <= this.water[k])) this.water[k] = h; }
           else if (walk) {
             if (walk === 'paved') this.paved[k] = 1;
+            if (walk === 'stairs') this.footOnly[k] = 1;
             if (!(h <= this.top[k])) this.top[k] = h;
             if (!(h >= this.low[k])) this.low[k] = h;
           } else if (h > this.block[k]) this.block[k] = h;
@@ -102,26 +144,39 @@ export class WorldGrid {
     return okL ? l : t;
   }
 
-  // Interpolated surface height near ref; NaN where nothing walkable was rasterised.
+  // Interpolated surface height near ref; NaN where nothing walkable was rasterised. Only
+  // neighbours on the same level as the nearest cell take part, so narrow stairs and roof
+  // edges keep their height instead of blending with the ground beside them.
   height(x, y, ref = 0, climb = 1.2) {
     const c = this.cell, n = this.n;
     const fx = (x + this.half) / c, fy = (y + this.half) / c;
     const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j;
+    // Stairs rise about 0.8 m per cell: between stair cells the surface is interpolated
+    // across larger steps, so it reads as the ramp it is.
+    const k0 = this.idx(x, y), f0 = k0 >= 0 && this.footOnly[k0] === 1, h0 = k0 >= 0 ? this.cellH(k0, ref, f0 ? climb + 0.9 : climb) : NaN;
     let s = 0, w = 0;
     for (const [di, dj, ww] of [[0, 0, (1 - u) * (1 - v)], [1, 0, u * (1 - v)], [0, 1, (1 - u) * v], [1, 1, u * v]]) {
       const ii = i + di, jj = j + dj;
       if (ii < 0 || jj < 0 || ii >= n || jj >= n || ww <= 0) continue;
-      const h = this.cellH(jj * n + ii, ref, climb);
-      if (Number.isNaN(h)) continue;
+      const k = jj * n + ii, fk = this.footOnly[k] === 1;
+      const h = this.cellH(k, ref, fk || f0 ? climb + 0.9 : climb);
+      if (Number.isNaN(h) || (!Number.isNaN(h0) && Math.abs(h - h0) > (fk && f0 ? 1.7 : 0.8))) continue;
       s += h * ww; w += ww;
     }
-    return w > 0 ? s / w : NaN;
+    return w > 0 ? s / w : h0;
   }
 
-  // Inside a building (its roof is clearly above the feet).
+  // Inside a building or against a wall (the obstacle is clearly above the feet; parapets
+  // of 0.7 m can be stepped over).
   blocked(x, y, h) {
     if (Math.abs(x) > this.half - 0.5 || Math.abs(y) > this.half - 0.5) return true;
     const k = this.idx(x, y);
-    return k >= 0 && this.block[k] > h + 0.6;
+    return k >= 0 && this.block[k] > h + 0.8;
+  }
+  // For vehicles: also stairs above the wheels.
+  blockedCar(x, y, h) {
+    if (this.blocked(x, y, h)) return true;
+    const k = this.idx(x, y);
+    return k >= 0 && this.footOnly[k] === 1 && this.top[k] > h + 0.4;
   }
 }

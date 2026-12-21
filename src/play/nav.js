@@ -18,7 +18,7 @@ export class NavGrid {
       let free = 0, paved = 0;
       for (const [dx, dy] of [[0, 0], [-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) {
         const k = world.idx(x + dx * cell, y + dy * cell);
-        if (k < 0) continue;
+        if (k < 0 || world.footOnly?.[k]) continue;
         const h = world.top[k];
         if (Number.isNaN(h) || world.block[k] > Math.min(h, world.low[k]) + 0.6) continue;
         free++;

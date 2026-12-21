@@ -182,7 +182,7 @@ export class Classic {
         } else {
           const tg = p.mode === 'car' ? this.nearestOnBox(o, p.car) : p;
           this.stepOfficer(o, tg.x, tg.y, 5.3, dt);
-          const reach = p.mode === 'car' ? distToBox(o.x, o.y, p.car) < 0.9 && p.speed < 1.5 : dist(o, p) < 1.0;
+          const reach = Math.abs(o.h - p.h) < 1.5 && (p.mode === 'car' ? distToBox(o.x, o.y, p.car) < 0.9 && p.speed < 1.5 : dist(o, p) < 1.0);
           u.grab = reach ? u.grab + dt : 0;
           if (u.grab > (p.mode === 'car' ? 0.8 : 0.5)) { this.bust('arrest'); return; }
         }
@@ -499,6 +499,8 @@ export class Classic {
         if (im.speed > 6 && p.speed > 5) this.crime('ram', im.ref.x, im.ref.y);
       }
     }
+    // A hard landing hurts (more than 4 m).
+    if (p.landed > 4) { this.hurtPlayer((p.landed - 4) * 11); if (this.health > 0) this.ctx.flash('Ouch.'); }
     // Health comes back slowly after a while without damage.
     this.hurt += dt;
     if (this.hurt > 8) this.health = Math.min(100, this.health + dt * 2);

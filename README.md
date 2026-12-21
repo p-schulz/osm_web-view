@@ -527,6 +527,33 @@ spirit of late-1990s game cars; nothing comes from an existing game.
   The new shapes add about 20 triangles per parked car.
 - **Semantic view** is unchanged: flat class colours, no textures and no shadows.
 
+## Roof stairs
+
+About 40 % of the flat-roofed buildings, and every flat roof over 1,500 m², get a steel
+staircase up to the roof (`src/stairs.js`; option *stairs to flat roofs* under *Buildings*,
+on by default). They are meant for free roam, where they lead onto the roofs.
+- **Where.** On the side away from the street: the entrance is taken to face the nearest
+  road, and the walls whose outside faces away from it are tried first (never one facing
+  the street). A flight runs along one wall, or turns once around an outside corner on a
+  landing. At the top a landing reaches over the wall and the parapet onto the roof.
+- **Size.** 1.3 m wide, 0.35 m from the wall, steps of 0.2 m at about 39° (0.8 rise per
+  metre), so a 10 m roof needs about 13 m of wall. Buildings from 2.5 to 32 m high; not on
+  pitched roofs, roofs with holes, building parts, small sheds, garages, kiosks or
+  religious buildings.
+- **Placement checks.** The stairs, and room to walk up to the first step, keep 0.8 m from
+  other buildings, clear of roads and footpaths (their half width plus 0.4 m), of earlier
+  stairs and of the area edge. The roof next to the top landing is free of rooftop
+  equipment. The first step starts on the lowest walkable surface at the foot, and no
+  walkable surface (terrain, road, sidewalk) may rise above a step, so they never run into
+  the ground on slopes. They are planned after the ground mesh for that reason.
+- **Geometry.** Open treads (no risers), stringers, a handrail on the open side with posts,
+  support posts down to the ground, landings; about 250-350 triangles each (Monaco ±600 m:
+  108 stairs, 30k triangles). Group `stairs` (semantic class: building), material
+  `stair_steel`; part of their building's feature. Trees, props and parked cars keep clear.
+- **In free roam** they are walkable on foot only: vehicles treat them as solid, and police
+  route around them. The walking grid samples them every 0.25 m and smooths heights between
+  stair cells, so the 1 m grid does not turn the slope into 0.8 m jumps.
+
 ## Free roam
 
 `play.html` is a separate viewer for walking and driving through the generated area. Open it
@@ -539,7 +566,7 @@ place search and bundle/OSM file loading.
 | W / S or ↑ / ↓ | forward / back (accelerate / brake and reverse) |
 | A / D or ← / → | turn / steer |
 | Shift | run |
-| Space | handbrake (drifts) |
+| Space | on foot: jump; driving: handbrake (drifts) |
 | E (or F, Enter) | take over the nearest vehicle within about 2 m / get out (below 15 km/h) |
 | T | tilted camera |
 | + / − or wheel | zoom |
@@ -556,7 +583,14 @@ place search and bundle/OSM file loading.
 | Z / X | classic mode: turn the tank turret |
 
 - **On foot:** 1.7 m/s walking, 5 m/s running. You slide along building walls, and vehicles
-  push you aside.
+  push you aside. Steps up to 1 m are climbed; walking off anything higher drops you with
+  gravity, and Space jumps about 1 m high (0.9 s in the air), enough to hop onto a low wall
+  or over a parapet. In classic mode a fall of more than 4 m hurts (11 health per metre
+  beyond that).
+- **Roofs:** building roofs are walkable. Reach them by the roof stairs (see below; yellow
+  lines on the minimap), then walk across, jump over parapets, drop onto lower roofs next
+  door or back to the street. Police cars and officers stay on the ground, and an arrest
+  needs the officer on your level.
 - **Vehicles:** the vehicle you take over leaves the simulation. Arcade handling per type:
   top speed, acceleration, wheelbase and grip differ between car, van, truck and bus.
   Collisions with buildings and vehicles stop you or bounce you off. Vehicles you leave stay
@@ -949,6 +983,13 @@ close the level crossings, at least 40 % of them are moving on average, no rail 
 road vehicle or another train (oriented boxes, every 0.3 s), and trams overlap road vehicles
 at most twice. The e2e test picks a rail car (inspector text) and checks the stats line.
 
+Roof stairs and moving on foot (Node, every case): a walker with the free-roam physics follows
+every stair from its foot onto the roof (all 1 + 1 + 108 + 96 + 11 stairs of the five cases
+make it), the stairs are no steeper than 40°, a walker stepping off the open side of a top
+landing falls and lands on the ground or a lower roof, and a jump on flat ground rises
+1.03 m and lands where it started after about 0.9 s. The e2e test jumps with Space and walks
+from a top landing onto its roof.
+
 Free roam jobs and classic mode (e2e): the booth rings, E answers it, the courier job runs
 through its steps and pays; K switches classic mode on, the tank is placed, a shot knocks a
 pedestrian down and raises the heat, at heat 2 a police car arrives and drives (two badges
@@ -1065,6 +1106,11 @@ district overlay, and in free roam checks the time key, the weather key and the 
 - **Free roam.** Keyboard only. Simulated vehicles are not pushed by collisions; they run on
   their lanes. Poles, fences and parapets do not collide. In the top-down perspective tall
   objects lean away from the screen centre. Money is not saved between sessions.
+- **Roof stairs.** Placement is procedural, not mapped: real fire escapes and roof access
+  are unknown. Stairs need one long enough wall or a corner pair facing away from the street,
+  so tall buildings on small plots get none. The entrance side is a guess (the nearest road).
+  The straight wall test does not see balconies or bay windows, which can stand in the way.
+  The handrail is a plate, not a tube; there is no safety cage or ladder.
 - **Jobs and classic mode.** Job targets are not checked for reachability (water or fenced
   areas can lie between). Police route on a 2D grid, so bridges and the roads beneath them
   are one layer, and they ignore one-way streets and signals. Officers on foot walk through

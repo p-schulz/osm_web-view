@@ -2,7 +2,7 @@
 // vehicles, arcade driving with drift, collisions against buildings and vehicles.
 // World frame: x east, y north, h up; yaw = heading angle from east, counter-clockwise.
 
-const FOOT = { walk: 1.7, run: 5.0, back: 1.1, turn: 3.4, radius: 0.32 };
+const FOOT = { walk: 1.7, run: 5.0, back: 1.1, turn: 3.4, radius: 0.32, climb: 1.0, jump: 4.6, g: 9.81 };
 export const CAR_SPECS = {
   car:   { vmax: 38, acc: 5.0, brake: 10, rev: 7, wheelbase: 2.7, steer: 0.62, grip: 9 },
   van:   { vmax: 32, acc: 3.8, brake: 9, rev: 6, wheelbase: 3.2, steer: 0.58, grip: 8 },
@@ -43,6 +43,9 @@ export class Player {
     this.bump = 0;              // seconds since the last collision (HUD flash)
     this.wet = 0;               // road wetness 0..1: less grip and longer braking
     this.impacts = [];          // collisions since the last read: {ref, speed, foot}
+    // On foot: vertical speed while jumping or falling, the highest point of the current
+    // fall, and the height of the last landing (read and reset by the game).
+    this.vz = 0; this.air = false; this.fallTop = 0; this.landed = 0;
     // Rendered walker (same fields as simulated pedestrians).
     this.ped = { id: -1, size: 1.02, gait: 0, state: 1, shirt: 0, shirtHex: 0xff7a1a, scale: 1, x, y, h: this.h, px: x, py: y, ph: this.h, yaw, pyaw: yaw };
   }
@@ -61,6 +64,12 @@ export class Player {
     return { x: this.x, y: this.y, h: this.h, yaw: this.yaw, L: 0.6, W: 0.6, v: this.speed, player: true };
   }
 
+  jump() {
+    if (this.mode !== 'foot' || this.air) return false;
+    this.air = true; this.vz = FOOT.jump; this.fallTop = this.h;
+    return true;
+  }
+
   update(dt, keys, others) {
     this.bump += dt;
     if (this.mode === 'foot') this.walk(dt, keys, others);
@@ -71,10 +80,14 @@ export class Player {
     const turn = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
     this.yaw += turn * FOOT.turn * dt;
     const target = keys.up ? (keys.run ? FOOT.run : FOOT.walk) : keys.down ? -FOOT.back : 0;
-    this.v += Math.sign(target - this.v) * Math.min(Math.abs(target - this.v), 12 * dt);
+    this.v += Math.sign(target - this.v) * Math.min(Math.abs(target - this.v), (this.air ? 3 : 12) * dt);
     const dx = Math.cos(this.yaw) * this.v * dt, dy = Math.sin(this.yaw) * this.v * dt;
-    // Slide along building walls: try the full step, then each axis.
-    const ok = (x, y) => !this.world.blocked(x, y, this.h) && Math.abs(this.surface(x, y, this.h, 1.0) - this.h) < 1.0;
+    // Slide along building walls: try the full step, then each axis. Steps up to 1 m are
+    // climbed; any drop is allowed (you fall); in the air only walls stop you.
+    const ok = (x, y) => {
+      if (this.world.blocked(x, y, this.h)) return false;
+      return this.air || this.surface(x, y, this.h, FOOT.climb) <= this.h + FOOT.climb;
+    };
     if (ok(this.x + dx, this.y + dy)) { this.x += dx; this.y += dy; }
     else if (ok(this.x + dx, this.y)) this.x += dx;
     else if (ok(this.x, this.y + dy)) this.y += dy;
@@ -82,16 +95,28 @@ export class Player {
     // Vehicles push the walker out of the way.
     const me = { x: this.x, y: this.y, yaw: this.yaw, L: FOOT.radius * 2, W: FOOT.radius * 2 };
     for (const o of others) {
-      if (Math.abs(o.x - this.x) > 12 || Math.abs(o.y - this.y) > 12) continue;
+      if (Math.abs(o.x - this.x) > 12 || Math.abs(o.y - this.y) > 12 || Math.abs((o.h ?? this.h) - this.h) > 2) continue;
       const p = obbPush(me, o);
       if (p && (o.v ?? 0) > 3) this.impacts.push({ ref: o.ref ?? null, speed: o.v, foot: true });
       if (p && !this.world.blocked(this.x + p.x, this.y + p.y, this.h)) { this.x += p.x; this.y += p.y; me.x = this.x; me.y = this.y; }
     }
-    this.h = this.surface(this.x, this.y, this.h, 1.0);
+    // Ground under the feet; stepping off more than 0.7 m starts a fall.
+    if (!this.air) {
+      const g = this.surface(this.x, this.y, this.h, FOOT.climb);
+      if (g < this.h - 0.7) { this.air = true; this.vz = 0; this.fallTop = this.h; } else this.h = g;
+    }
+    if (this.air) {
+      this.vz -= FOOT.g * dt;
+      this.h += this.vz * dt;
+      this.fallTop = Math.max(this.fallTop, this.h);
+      const gr = this.world.height(this.x, this.y, this.h, 0.05);
+      const g = Number.isNaN(gr) ? this.fallTop - 60 : gr;
+      if (this.vz <= 0 && this.h <= g) { this.landed = Math.max(0, this.fallTop - g); this.h = g; this.air = false; this.vz = 0; }
+    }
     const P = this.ped;
     P.x = P.px = this.x; P.y = P.py = this.y; P.h = P.ph = this.h; P.yaw = P.pyaw = this.yaw;
-    P.state = Math.abs(this.v) > 0.05 ? 0 : 1;
-    P.gait += Math.abs(this.v) * dt * 3.6;
+    P.state = this.air ? 1 : Math.abs(this.v) > 0.05 ? 0 : 1;
+    if (!this.air) P.gait += Math.abs(this.v) * dt * 3.6;
   }
 
   drive(dt, keys, others) {
@@ -123,7 +148,7 @@ export class Player {
     const hit = (px, py, yaw) => {
       const cx = Math.cos(yaw), cy = Math.sin(yaw), l = c.L / 2, w = c.W / 2;
       for (const [a, b] of [[l, w], [l, -w], [-l, w], [-l, -w], [l, 0], [-l, 0], [0, w], [0, -w]]) {
-        if (this.world.blocked(px + a * cx - b * cy, py + a * cy + b * cx, this.h)) return true;
+        if (this.world.blockedCar(px + a * cx - b * cy, py + a * cy + b * cx, this.h)) return true;
       }
       return false;
     };
@@ -186,6 +211,7 @@ export class Player {
       const x = this.x + nx * d * s, y = this.y + ny * d * s;
       if (!this.world.blocked(x, y, this.h)) {
         this.mode = 'foot';
+        this.air = false; this.vz = 0;
         const parked = c;
         parked.v = 0; parked.brake = 0;
         this.car = null;

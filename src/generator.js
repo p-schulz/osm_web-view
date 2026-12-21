@@ -17,7 +17,7 @@ import { drape, liftOf } from './landscape.js';
 import { curbShadow, curbShadowAlong, disc, stencil, chevrons, expansionJoint, pointOff, DECAL_DH } from './decals.js';
 import { emitRails } from './rail.js';
 import { bridgeStructure, pierObstacles, isDeck, BRIDGE } from './bridges.js';
-import { emitBuildings } from './buildings.js';
+import { emitBuildings, emitRoofStairs } from './buildings.js';
 import { buildTraffic, armCrosswalkS } from './traffic/graph.js';
 
 export const DEFAULTS = {
@@ -44,6 +44,7 @@ export const DEFAULTS = {
   railDetail: true,         // sleepers
   bridgeStructures: true,   // deck slab, parapets, piers
   buildings: true,
+  roofStairs: true,         // exterior stairs up to flat roofs, away from the street
   landcover: true,          // parks, grass, woods, water, parking lots, pitches
   trees: true,              // mapped trees, tree rows, scattered trees in woods and parks, hedges
   furniture: true,          // fences, walls, guard rails, lamps, benches, bins, bollards, ...
@@ -133,7 +134,7 @@ export function generate(net, opts) {
   const hc = o.curbHeight;
   const foot = net.terrain ? WALL_FOOT : 0;   // walls reach below the conformed ground
   const counts = { stopLines: 0, giveWayLines: 0, turnArrows: 0, medianCorners: 0, railLength: 0, railFlush: 0, sleepers: 0, bridgeSpans: 0, piers: 0,
-    buildings: 0, buildingsEstimated: 0, buildingOutlinesReplaced: 0, landcover: 0, landuse: 0, trees: 0, shrubs: 0, barriers: 0, furniture: 0, signs: 0,
+    buildings: 0, buildingsEstimated: 0, buildingOutlinesReplaced: 0, roofStairs: 0, roofStairTris: 0, landcover: 0, landuse: 0, trees: 0, shrubs: 0, barriers: 0, furniture: 0, signs: 0,
     stencils: 0, manholes: 0, potholes: 0, expansionJoints: 0, islandChevrons: 0, neonSigns: 0, rooftopUnits: 0, doors: 0, urbanAreas: 0, urbanArea: 0, districts: 0, parkedCars: 0, parkedBikes: 0, lotStalls: 0 };
   // Pier footing: the lower of terrain and the graded way nearby (cuttings), flat: 0.
   let groundLookup = null, obstacleGrid = null;
@@ -760,6 +761,8 @@ export function generate(net, opts) {
   const G = addGround(ms, net, o, o.ground ? feat({ kind: 'ground' }) : -1, areaTris);
   G.sample = groundSampler(G);
   const top = topSurface(net, G.sample, hc);
+  // Roof stairs stand on what is walkable there now (ground, roads, sidewalks).
+  if (o.buildings && o.roofStairs !== false) emitRoofStairs(ms, o, (x, y) => Math.max(top(x, y), G.sample(x, y)), counts, (x, y) => Math.min(top(x, y), G.sample(x, y)));
   // Districts and built-up (paved) ground.
   const parsedD = o.districts !== false || o.urbanGround !== false ? parseDistricts(net) : { regions: [], places: [] };
   net.urbanParsed = [];
@@ -776,6 +779,7 @@ export function generate(net, opts) {
   const objects = o.landcover || o.trees || o.furniture || o.landuse || o.props || o.parkedVehicles
     ? emitLandscape(ms, net, o, feat, G, top, counts) : { points: new Float32Array(0), lines: [], lamps: new Float32Array(0) };
   objects.neon = Float32Array.from([...neon, ...(objects.neon ?? [])]);
+  objects.stairs = net.stairs ?? [];
   if (o.signs) {
     const posts = emitSigns(ms, net, o, feat, top, counts, style);
     if (posts.length) objects.points = Float32Array.from([...objects.points, ...posts]);
