@@ -25,6 +25,7 @@ import { TouchControls } from './touch.js';
 const $ = id => document.getElementById(id);
 const viewer = new Viewer($('view'));
 viewer.controls.enabled = false;
+viewer.pickable = false;          // a click fires (or does nothing); it never selects
 viewer.controls.update = () => {};
 viewer.camera.fov = 42;
 viewer.camera.up.set(0, 0, -1);     // north up on screen when looking straight down

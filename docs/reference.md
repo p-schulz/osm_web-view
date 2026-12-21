@@ -699,7 +699,8 @@ W A S D move up, left, down and right on screen whichever way it faces, a click 
 repeats) and the shot goes to what is under the crosshair; in the tank the turret turns
 toward it. *Turn and walk*: A / D turn, W / S walk, Z / X turn the turret. Vehicles steer
 with W A S D in both. The choice is on the start screen and on L, and kept between visits.
-Phones and tablets use the touch stick.
+Phones and tablets use the touch stick. Clicks never select surfaces or agents in free roam
+(that is the generator page's inspector).
 
 **A car next to you.** At the start and after every respawn a car (or van) is parked 3–11 m
 away: on level ground clear of buildings, stairs, water and other vehicles, off the traffic

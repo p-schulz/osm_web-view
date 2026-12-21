@@ -10,7 +10,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; overflow: hidden; background: #101215; color: var(--ink); }
-#view { position: fixed; inset: 0; }
+#view { position: fixed; inset: 0; -webkit-user-select: none; user-select: none; }   /* rapid clicks (firing) select no text */
 #view canvas { display: block; width: 100%; height: 100%; }
 
 #hud { position: fixed; left: 16px; top: 14px; pointer-events: none; text-shadow: 0 1px 3px #000, 0 0 8px rgba(0, 0, 0, 0.6); }

@@ -382,6 +382,17 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   const shots0 = await play.evaluate(() => window.__game.classic.stats.shots);
   await play.mouse.down(); await play.waitForTimeout(120); await play.mouse.up();
   const shots1 = await play.evaluate(() => window.__game.classic.stats.shots);
+  // Clicks on roads and buildings select nothing in free roam.
+  const vb = await play.locator('#view').boundingBox();
+  const spots = [[0.2, 0.3], [0.8, 0.3], [0.5, 0.75], [0.25, 0.8], [0.75, 0.75]].map(([u, v]) => [vb.x + u * vb.width, vb.y + v * vb.height]);
+  for (const [x, y] of spots) await play.mouse.click(x, y);
+  const pickOff = await play.evaluate(sp => {
+    const v = window.__viewer, r = v.renderer.domElement.getBoundingClientRect();
+    const targets = v.meshes.filter(m => m.parent.visible && m.userData.group !== 'ground');
+    const hits = sp.filter(([x, y]) => { v.raycaster.setFromCamera({ x: (x - r.left) / r.width * 2 - 1, y: -(y - r.top) / r.height * 2 + 1 }, v.camera); return v.raycaster.intersectObjects(targets, false).length; }).length;
+    return { hits, highlight: !!v.highlightMesh, pickable: v.pickable };
+  }, spots);
+  ok(pickOff.hits > 0 && !pickOff.highlight && !pickOff.pickable, `free roam clicks select nothing ${JSON.stringify(pickOff)}`);
   ok(east.controls === 'standard' && a0.cross && a0.cursor === 'none' && Math.abs(a0.yaw) < 0.15, `mouse aim faces the crosshair ${JSON.stringify([east, a0])}`);
   ok(a1.y - a0.y > 0.4 && Math.abs(a1.x - a0.x) < 0.3 && Math.abs(a1.yaw) < 0.2 && shots1 > shots0, `mouse aim: ${key} strafes, click fires ${JSON.stringify([a0, a1, shots0, shots1])}`);
   console.log(`mouse aim: faces the crosshair (yaw ${a0.yaw.toFixed(2)}), walked ${(a1.y - a0.y).toFixed(1)} m ${north ? 'north' : 'south'} while facing east, ${shots1 - shots0} shot by click`);

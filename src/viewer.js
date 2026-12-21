@@ -75,10 +75,11 @@ export class Viewer {
     this.raycaster = new THREE.Raycaster();
     this.onPick = null;
     this.onHover = null;
+    this.pickable = true;     // click to select a surface or an agent (off in free roam)
     let down = null;
     r.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
     r.domElement.addEventListener('pointerup', e => {
-      if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && e.button === 0) this.pick(e);
+      if (this.pickable && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && e.button === 0) this.pick(e);
       down = null;
     });
     r.domElement.addEventListener('pointermove', e => this.onHover?.(this.groundPoint(e)));
