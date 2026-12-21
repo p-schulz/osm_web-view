@@ -85,11 +85,12 @@ export const GROUP_LABELS = {
 
 // Base colour, texture painter, metres per texture tile, roughness.
 const LOOK = {
-  // Worn asphalt by district (land use): neutral, greenish slate, blue-grey, warm charcoal.
-  road:             { color: '#3d4044', grit: 'asphalt', tile: 11, size: 512, rough: 0.93, stains: 6, cracks: 4, patches: 2 },
-  road_residential: { color: '#3b4541', grit: 'asphalt', tile: 11, size: 512, rough: 0.94, tint: [0.92, 1.05, 1.0], stains: 4, cracks: 8, patches: 3 },
-  road_commercial:  { color: '#383f4b', grit: 'asphalt', tile: 11, size: 512, rough: 0.9, tint: [0.92, 1.0, 1.12], stains: 7, cracks: 3, patches: 2 },
-  road_industrial:  { color: '#463e37', grit: 'asphalt', tile: 11, size: 512, rough: 0.95, tint: [1.1, 1.0, 0.9], stains: 14, cracks: 7, patches: 4 },
+  // Worn asphalt by district (land use): neutral, greenish slate, blue-grey, warm grey. Light,
+  // sun-bleached tones, so markings, stains and shadows read from above.
+  road:             { color: '#777b80', grit: 'asphalt', tile: 11, size: 512, rough: 0.93, stains: 6, cracks: 4, patches: 2 },
+  road_residential: { color: '#717b76', grit: 'asphalt', tile: 11, size: 512, rough: 0.94, tint: [0.92, 1.05, 1.0], stains: 4, cracks: 8, patches: 3 },
+  road_commercial:  { color: '#6d7785', grit: 'asphalt', tile: 11, size: 512, rough: 0.9, tint: [0.92, 1.0, 1.12], stains: 7, cracks: 3, patches: 2 },
+  road_industrial:  { color: '#7f776f', grit: 'asphalt', tile: 11, size: 512, rough: 0.95, tint: [1.1, 1.0, 0.9], stains: 14, cracks: 7, patches: 4 },
   road_sett:     { color: '#6a6560', paint: 'sett', tile: 2, rough: 0.9 },
   road_unpaved:  { color: '#8a7860', paint: 'gravel', tile: 3, rough: 1 },
   // Flagstone paving by district; u runs across the sidewalk from the curb, v along it.

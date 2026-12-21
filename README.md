@@ -519,8 +519,9 @@ spirit of late-1990s game cars; nothing comes from an existing game.
   the wheel arches and along the sills). Each vehicle has its own dirt and rust level from its
   id: trucks, locomotives and wagons are dirtier and rustier, police cars clean, wrecks burnt
   black. Dirt and rust also make the surface rougher and less metallic.
-- **Shadows.** A soft shadow lies on the ground under every vehicle, offset a little to the
-  south-east, and under the generator's static parked cars while their layer is shown.
+- **Shadows.** A soft contact shadow lies on the ground under every vehicle, offset a little
+  to the south-east, and under the generator's static parked cars while their layer is shown.
+  It is lighter while sun shadows are on (free roam), since vehicles then cast real ones.
 - **Parked cars** in the mesh use the same shapes with UVs into the atlas (materials
   `car_paint_*`, `car_glass` and the new `car_trim` for bumpers). The exports keep plain
   colours (no textures), as for every other material; the UVs are there for your own atlas.
@@ -568,6 +569,7 @@ place search and bundle/OSM file loading.
 | Shift | run |
 | Space | on foot: jump; driving: handbrake (drifts) |
 | E (or F, Enter) | take over the nearest vehicle within about 2 m / get out (below 15 km/h) |
+| O | sun shadows on / off |
 | T | tilted camera |
 | + / − or wheel | zoom |
 | C | realistic / semantic colours |
@@ -605,6 +607,15 @@ place search and bundle/OSM file loading.
   unless the generator page handed over its own rate. The start screen picks the start time
   and weather. Rain makes the roads slippery: about 45 % less lateral grip and 30 % weaker
   brakes when fully wet.
+- **Shadows:** on by default (start-screen checkbox, O in the game). The sun (or the moon)
+  casts shadows of buildings, roof stairs, bridges, trees, poles, signs, furniture, props,
+  vehicles and people onto everything, vehicles and people included. The direction and
+  length follow the clock and the date: long in the winter or the evening, short at summer
+  noon. The shadow map (2048², sharp filtering) covers a square of 60-220 m around the
+  player, growing with the camera height, and is snapped to whole texels so the edges stay
+  still while you move. Flat layers (roads, ground, markings) only receive shadows, which
+  saves rendering them twice. The generator view keeps its *Shadows* option: a 4096² map
+  over the whole area, soft edges, off by default.
 - **Districts:** entering a district shows its name and parent region in large letters; the
   HUD and the minimap show the current district and the borders.
 - **Camera:** north up, straight down by default. It rises with speed and looks ahead in the
@@ -725,10 +736,14 @@ comes from the OSM land use around each road:
 
 | district (land use) | asphalt | sidewalk paving |
 | --- | --- | --- |
-| residential | greenish slate | olive-grey checkered slabs |
-| commercial, retail, civic, education | warm brownish charcoal | pale beige-tan slabs |
-| industrial, railway, military | blue-grey, more cracks and potholes | grey concrete bands |
-| everything else | neutral grey | grey slabs |
+| residential | light greenish slate | olive-grey checkered slabs |
+| commercial, retail, civic, education | light warm grey | pale beige-tan slabs |
+| industrial, railway, military | light blue-grey, more cracks and potholes | grey concrete bands |
+| everything else | light neutral grey | grey slabs |
+
+The asphalt is a light, sun-bleached grey (base colours around #70-#80 per channel), with
+light oil stains and tyre wear, so markings, stains and the shadows of buildings and trees
+read clearly from above.
 
 - **Asphalt:** grain, tyre streaks along the lanes, patches, oil stains and cracks. Tiles repeat
   every 11 m.
@@ -1007,7 +1022,8 @@ determinism for a seed, and the CSV header. The e2e test checks that traffic run
 inspector and the CSV download. It also covers the free-roam handoff: walking, taking over a
 car, driving, and getting out. It runs the clock to the Night preset with heavy rain and the
 retro style (night lighting, wet ground, growing puddles, rain, fog distance), shows the
-district overlay, and in free roam checks the time key, the weather key and the district HUD.
+district overlay, and in free roam checks the time key, the weather key, the district HUD and
+the shadow key (sun shadows on at the start, following the player, off and on again with O).
 
 ## Known limitations
 
@@ -1105,7 +1121,9 @@ district overlay, and in free roam checks the time key, the weather key and the 
   (no environment map) and no damage decals; wrecks are darkened, not deformed.
 - **Free roam.** Keyboard only. Simulated vehicles are not pushed by collisions; they run on
   their lanes. Poles, fences and parapets do not collide. In the top-down perspective tall
-  objects lean away from the screen centre. Money is not saved between sessions.
+  objects lean away from the screen centre. Money is not saved between sessions. Sun shadows
+  draw the buildings, trees and vehicles a second time each frame; on slow machines switch them
+  off with O. Shadows beyond the 60-220 m square around the player are not drawn.
 - **Roof stairs.** Placement is procedural, not mapped: real fire escapes and roof access
   are unknown. Stairs need one long enough wall or a corner pair facing away from the street,
   so tall buildings on small plots get none. The entrance side is a guess (the nearest road).

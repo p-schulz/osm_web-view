@@ -7,6 +7,10 @@ import { lightingAt, sunPosition, SkyTexture, RetroPass, presetHour } from './li
 import { Weather } from './weather.js';
 import { NEON_COLOURS } from './surfaces.js';
 
+// Groups that stand up from the ground and cast shadows (flat layers only receive them).
+const CASTERS = new Set(['building', 'stairs', 'bridge', 'vegetation', 'wall', 'fence', 'guard_rail', 'pole', 'street_light',
+  'traffic_sign', 'furniture', 'signage', 'car', 'bicycle', 'prop']);
+
 export class Viewer {
   constructor(container) {
     this.container = container;
@@ -123,6 +127,7 @@ export class Viewer {
   }
 
   setResult(result, half) {
+    this.half = half;
     this.clear();
     this.features = result.features;
     this.half = half;
@@ -137,7 +142,7 @@ export class Viewer {
       mesh.name = `${m.group}__${m.material}`;
       mesh.userData = { group: m.group, material: m.material, triFeature: m.triFeature };
       mesh.receiveShadow = true;
-      mesh.castShadow = m.group !== 'ground';
+      mesh.castShadow = CASTERS.has(m.group);
       let grp = this.groups.get(m.group);
       if (!grp) {
         grp = new THREE.Group();
@@ -148,10 +153,7 @@ export class Viewer {
       grp.add(mesh);
       this.meshes.push(mesh);
     }
-    const s = this.sun.shadow.camera;
-    s.left = s.bottom = -half; s.right = s.top = half;
-    s.near = 1; s.far = 3000;
-    s.updateProjectionMatrix();
+    this.setShadowFollow(this.shadowFollow?.R ?? 0);
     this.camera.far = Math.max(5000, half * 10);
     this.camera.updateProjectionMatrix();
     this.fogBase = { near: half * 2.5, far: half * 7 };
@@ -227,6 +229,7 @@ export class Viewer {
     const sunK = this.light ? Math.max(0, Math.min(1, this.light.sunI / 2)) : 0.5;
     this.weather.update(dt, sunK);
     this.applyLighting(false);
+    if (this.shadowFollow) this.placeSun();
     if (Math.abs(this.weather.wet - this._wetShown) > 0.02) { this._wetShown = this.weather.wet; this.updateLampPools(); }
     const center = this.focus ?? this.controls.target;
     // Rain streaks take the sky light, but stay visible at night (city light).
@@ -243,7 +246,7 @@ export class Viewer {
     const sun = sunPosition(c.lat, c.hour, c.doy);
     const L = this.light = lightingAt(sun, W);
     this.sunPos = sun;
-    this.sun.position.copy(L.dir).multiplyScalar(500);
+    this.placeSun();
     this.sun.color.copy(L.lightColor); this.sun.intensity = L.sunI;
     this.hemi.color.copy(L.hemiSky); this.hemi.groundColor.copy(L.hemiGround); this.hemi.intensity = L.hemiI;
     this.renderer.toneMappingExposure = L.exposure;
@@ -432,6 +435,43 @@ export class Viewer {
     this.renderer.shadowMap.enabled = v;
     this.sun.castShadow = v;
     for (const m of this.meshes) m.material.needsUpdate = true;
+    this.scene.traverse(o => { if (o.isMesh && o.material && !this.meshes.includes(o)) [].concat(o.material).forEach(m => (m.needsUpdate = true)); });
+  }
+
+  // Shadow map coverage: the whole area (R = 0), or a square of +-R metres in the sun's view
+  // that follows the focus point (free roam): sharper, and only what is near gets drawn.
+  setShadowFollow(R) {
+    const s = this.sun.shadow, cam = s.camera, half = this.half ?? 300;
+    this.shadowFollow = R ? { R } : null;
+    const E = R || half, size = R ? 2048 : 4096;
+    cam.left = cam.bottom = -E; cam.right = cam.top = E;
+    cam.near = 1; cam.far = R ? 1400 : 3000;
+    cam.updateProjectionMatrix();
+    // Depth bias in shadow-map units: about 10-12 cm either way.
+    s.bias = R ? -0.00008 : -0.0004;
+    s.normalBias = R ? 0.04 : 0.05;
+    if (s.mapSize.x !== size) { s.mapSize.set(size, size); s.map?.dispose(); s.map = null; }
+    // Crisp edges close up (free roam), soft ones over the whole area.
+    const type = R ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    if (this.renderer.shadowMap.type !== type) { this.renderer.shadowMap.type = type; this.renderer.shadowMap.needsUpdate = true; for (const m of this.meshes) m.material.needsUpdate = true; }
+    this.placeSun();
+  }
+  // Light position: along the sun (or moon) direction from the shadow focus, snapped to whole
+  // shadow texels in the light's own axes so edges do not crawl while the focus moves.
+  placeSun() {
+    const d = this.light?.dir;
+    if (!d) return;
+    if (!this.shadowFollow) { this.sun.target.position.set(0, 0, 0); this.sun.position.copy(d).multiplyScalar(500); this.sun.target.updateMatrixWorld(); return; }
+    const c = this.focus ?? this.controls.target, R = this.shadowFollow.R, texel = (2 * R) / this.sun.shadow.mapSize.x;
+    const z = this._sz ??= new THREE.Vector3(), x = this._sx ??= new THREE.Vector3(), y = this._sy ??= new THREE.Vector3();
+    z.copy(d).normalize();
+    x.set(0, 1, 0).cross(z);
+    if (x.lengthSq() < 1e-6) x.set(1, 0, 0); else x.normalize();
+    y.copy(z).cross(x);
+    const a = Math.round(c.dot(x) / texel) * texel, b = Math.round(c.dot(y) / texel) * texel, w = c.dot(z);
+    const p = this.sun.target.position.set(0, 0, 0).addScaledVector(x, a).addScaledVector(y, b).addScaledVector(z, w);
+    this.sun.target.updateMatrixWorld();
+    this.sun.position.copy(p).addScaledVector(z, 700);
   }
 
   ndc(e) {

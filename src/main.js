@@ -423,7 +423,7 @@ $('btn-play').addEventListener('click', () => {
       terrain: g ? { x0: g.x0, step: g.step, n: g.n, originElevation: g.originElevation, data: new Float32Array(g.data) } : null,
       traffic: trafficSettings(),
       view: { hour: viewer.clock.hour, doy: viewer.clock.doy, rate: viewer.clock.rate, rain: viewer.weather.rain, fog: viewer.weather.fog,
-        puddles: viewer.weather.puddles, wet: viewer.weather.wet, retro: $('retro').checked, classic: $('playClassic').checked },
+        puddles: viewer.weather.puddles, wet: viewer.weather.wet, retro: $('retro').checked, classic: $('playClassic').checked, shadows: true },
     }, location.origin);
   };
   window.addEventListener('message', onMsg);

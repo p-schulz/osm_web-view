@@ -217,6 +217,12 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   await play.keyboard.press('KeyG'); await play.keyboard.press('KeyG');
   const wx = await play.evaluate(() => ({ name: window.__game.weatherName, fog: window.__viewer.weather.fog, district: document.querySelector('#hudDistrict').textContent, clock: document.querySelector('#clockTime').textContent }));
   ok(wx.name === 'fog' && wx.fog === 0.75 && /Synthburg/.test(wx.district) && /^\d\d:\d\d$/.test(wx.clock), `free-roam weather / district ${JSON.stringify(wx)}`);
+  // Sun shadows follow the player; O switches them off and on again.
+  const sh = () => play.evaluate(() => ({ on: window.__viewer.renderer.shadowMap.enabled && window.__viewer.sun.castShadow, R: window.__viewer.shadowFollow?.R ?? 0 }));
+  const sh0 = await sh();
+  await play.keyboard.press('KeyO'); const sh1 = await sh();
+  await play.keyboard.press('KeyO'); const sh2 = await sh();
+  ok(sh0.on && sh0.R >= 60 && !sh1.on && sh2.on && sh2.R >= 60, `free-roam shadows ${JSON.stringify([sh0, sh1, sh2])}`);
   console.log(`free roam: walked ${Math.hypot(p1.x - p0.x, p1.y - p0.y).toFixed(1)} m, drove at ${(p2.speed * 3.6).toFixed(0)} km/h, parked ${p3.parked}, took over 1 of ${curb?.n} curb-parked cars`);
 
   // Phone booth: answer the ringing phone, run the courier job's steps, get paid.

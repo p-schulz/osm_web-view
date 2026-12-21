@@ -58,6 +58,7 @@ class Pool {
     mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
     mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
     mesh.castShadow = this.cast;
+    mesh.receiveShadow = this.cast;   // vehicles and people darken in the shade of buildings
     mesh.frustumCulled = false;
     mesh.count = 0;
     if (this.skinned) {
@@ -259,6 +260,8 @@ export class TrafficView {
     return this._b.compose(this._p.set(x, h, -y), this._q, this._s.set(scale, scale, scale));
   }
 
+  // Strength of the soft shadow under vehicles (lighter while real shadows are drawn).
+  setContactShadow(k) { this.mats.shadow.opacity = k; }
   // Shadows under parked cars that are static meshes (generator view), while that layer shows.
   setStaticShadows(list) { this.staticShadows = list ?? []; }
   drawStaticShadows() {

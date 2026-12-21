@@ -40,7 +40,7 @@ const game = {
   result: null, world: null, sim: null, player: null, parked: [], leftHand: false,
   half: 300, camH: 40, zoom: 1, tilt: false, paused: false, semantic: false, running: false,
   minimap: null, mapScale: 1, last: performance.now(), time: 'day', retro: false, view: null, weatherName: 'clear',
-  money: 0, jobs: null, classic: null, nav: null, fx: null, fading: [], classicStart: false,
+  money: 0, jobs: null, classic: null, nav: null, fx: null, fading: [], classicStart: false, shadows: true,
 };
 window.__game = game;   // for automated tests
 window.__viewer = viewer;
@@ -63,6 +63,7 @@ async function buildWorld({ raw, hasBuildings, opts, terrain, traffic, view }) {
   game.time = view?.time ?? $('startTime').value;
   game.retro = view?.retro ?? $('startRetro').checked;
   game.classicStart = view?.classic ?? $('startClassic').checked;
+  game.shadows = view?.shadows ?? $('startShadows').checked;
   game.view = view ?? null;
   game.weatherName = view ? 'custom' : $('startWeather').value;
   setStatus('Building the world ...');
@@ -78,7 +79,8 @@ function start(result, opts, traffic) {
   game.leftHand = !!result.traffic?.leftHand;
   viewer.setResult(result, opts.half);
   viewer.setColorMode(game.semantic ? 'semantic' : 'realistic');
-  viewer.setShadows(false);
+  // Sun shadows around the player (buildings, trees, vehicles); O switches them off.
+  setShadows(game.shadows, true);
   tview.setColorMode(game.semantic ? 'semantic' : 'realistic');
   // The clock runs at one minute per second unless the generator page handed over its own.
   const v = game.view, d = new Date();
@@ -125,6 +127,14 @@ function start(result, opts, traffic) {
   game.running = true;
   flash('The phone at the booth next to you is ringing. Walk up and press E to answer.');
   if (game.classicStart) setClassic(true);
+}
+
+function setShadows(on, quiet = false) {
+  game.shadows = on;
+  viewer.setShadowFollow(on ? 80 : 0);
+  viewer.setShadows(on);
+  tview.setContactShadow(on ? 0.42 : 0.7);
+  if (!quiet) flash(on ? 'Shadows on' : 'Shadows off');
 }
 
 function setClassic(on) {
@@ -232,6 +242,7 @@ window.addEventListener('keydown', e => {
   }
   else if (e.code === 'KeyQ') game.classic?.fire();
   else if (e.code === 'KeyK') setClassic(!game.classic.on);
+  else if (e.code === 'KeyO') setShadows(!game.shadows);
   else if (e.code === 'KeyZ' || e.code === 'KeyX') { if (game.classic) game.classic.turret = e.code === 'KeyZ' ? 1 : -1; }
   else if (e.code === 'KeyT') game.tilt = !game.tilt;
   else if (e.code === 'KeyC') setColours(!game.semantic);
@@ -364,6 +375,11 @@ viewer.onTick = () => {
   ring.visible = p.mode === 'foot' && !game.semantic;
   ring.position.set(p.x, p.h + 0.04, -p.y);
   updateCamera(dt);
+  // The shadow map covers what the camera sees (it rises with speed and zoom), in 20 m steps.
+  if (game.shadows) {
+    const R = Math.max(60, Math.min(220, Math.ceil((game.camH * 1.35) / 20) * 20));
+    if (R !== viewer.shadowFollow?.R) viewer.setShadowFollow(R);
+  }
   p.wet = viewer.weather.wet;
   updateHud();
   updateArrow();

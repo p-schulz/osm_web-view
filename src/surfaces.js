@@ -58,7 +58,7 @@ function asphalt(g, w, h, look, r) {
   grain(g, w, h, r, 0.22, [[3, 0.45], [10, 0.3], [40, 0.25]], 0.5, look.tint ?? [1, 1, 1]);
   // Tyre wear: soft darker/polished streaks along v.
   for (let i = 0; i < 14; i++) {
-    const x = r() * w, wd = 3 + r() * 14, a = 0.03 + r() * 0.06, dark = r() < 0.6;
+    const x = r() * w, wd = 3 + r() * 14, a = 0.015 + r() * 0.035, dark = r() < 0.5;
     g.fillStyle = dark ? `rgba(0,0,0,${a})` : `rgba(255,255,255,${a * 0.6})`;
     for (const dx of [0, -w, w]) g.fillRect(x + dx - wd / 2, 0, wd, h);
   }
@@ -72,13 +72,13 @@ function asphalt(g, w, h, look, r) {
   // Oil stains and grime.
   for (let i = 0; i < (look.stains ?? 6); i++) {
     const x = r() * w, y = r() * h, rad = 6 + r() * w * 0.06;
-    wrap(w, h, x, y, rad, (X, Y) => blot(g, X, Y, rad, `rgba(8,8,10,${0.15 + r() * 0.2})`));
+    wrap(w, h, x, y, rad, (X, Y) => blot(g, X, Y, rad, `rgba(8,8,10,${0.1 + r() * 0.14})`));
   }
   // Cracks: branching random walks, dark with a faint light edge.
   for (let i = 0; i < (look.cracks ?? 4); i++) {
     let x = r() * w, y = r() * h, ang = r() * Math.PI * 2;
     const n = 20 + r() * 50;
-    g.lineWidth = 1 + r() * 1.2; g.strokeStyle = 'rgba(12,12,12,0.7)';
+    g.lineWidth = 1 + r() * 1.2; g.strokeStyle = 'rgba(20,20,20,0.6)';
     g.beginPath(); g.moveTo(x, y);
     for (let k = 0; k < n; k++) {
       ang += (r() - 0.5) * 1.1; x += Math.cos(ang) * 4; y += Math.sin(ang) * 4;
