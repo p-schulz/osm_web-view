@@ -673,6 +673,18 @@ takes a frame from 4.5 M triangles to about 0.15–0.2 M with shadows and 0.08 M
 `play.html?chunk=0` draws whole meshes for comparison; `?chunk=N` sets the tile size. The
 generator page keeps whole meshes for its overview, picking and exports.
 
+**Traffic around the player.** Free roam simulates vehicles and pedestrians only within a
+radius of the view: 250 m by default, set on the start screen or with Y (150, 250, 400, 600 m
+or the whole map; kept between visits). Agents beyond the radius plus 25 m are dropped. New
+ones appear between the edge of the view and the radius: lanes are topped up to a fifth of
+the seeding density (what the whole network settles to once seeded vehicles have left through
+its sinks), walkways to the whole network's pedestrian density, and benches and stops get
+their sitters as they come into range. Map-edge entries only feed traffic inside the radius,
+signals and trams run everywhere, and a teleport (arrest, wasted) reseeds the disc at once.
+On Stuttgart this keeps the traffic seen near the player and cuts the simulation from about
+1.1 to 0.4 ms per frame (550 to 50 vehicles, 2,700 to 370 pedestrians). Below the view radius
+(zoomed out, or 150 m while driving fast) newcomers can appear in sight.
+
 ## Time of day and weather
 
 ![Morning, noon, evening and night](time-of-day.jpg)

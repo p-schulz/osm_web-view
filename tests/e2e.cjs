@@ -225,6 +225,11 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   await play.waitForTimeout(300);
   const ck = await play.evaluate(() => { const v = window.__viewer; return { tiles: v.tiles.length, drawn: v.tilesDrawn, tris: v.renderer.info.render.triangles }; });
   ok(ck.tiles >= 9 && ck.drawn >= 1 && ck.drawn < ck.tiles, `tile culling ${JSON.stringify(ck)}`);
+  // Traffic around the player: 250 m by default; Y cycles 400, 600, whole map, 150, 250.
+  const trR = () => play.evaluate(() => { const g = window.__game; return { R: g.trafficR, f: g.sim.focus?.r ?? 0, v: g.sim.vehicles.length }; });
+  const trs = [await trR()];
+  for (let i = 0; i < 5; i++) { await play.keyboard.press('KeyY'); await play.waitForTimeout(150); trs.push(await trR()); }
+  ok(trs.map(t => `${t.R}/${t.f}`).join(' ') === '250/250 400/400 600/600 0/0 150/150 250/250' && trs.every(t => t.v > 0), `traffic radius ${JSON.stringify(trs)}`);
   await play.keyboard.press('KeyO'); const sh2 = await sh();
   ok(sh0.on && sh0.R >= 60 && !sh1.on && sh2.on && sh2.R >= 60, `free-roam shadows ${JSON.stringify([sh0, sh1, sh2])}`);
   console.log(`free roam: walked ${Math.hypot(p1.x - p0.x, p1.y - p0.y).toFixed(1)} m, drove at ${(p2.speed * 3.6).toFixed(0)} km/h, parked ${p3.parked}, took over 1 of ${curb?.n} curb-parked cars; ${ck.drawn} of ${ck.tiles} tiles drawn`);

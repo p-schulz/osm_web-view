@@ -41,7 +41,7 @@ const game = {
   result: null, world: null, sim: null, player: null, parked: [], leftHand: false,
   half: 300, camH: 40, zoom: 1, tilt: false, paused: false, semantic: false, running: false,
   minimap: null, mapScale: 1, last: performance.now(), time: 'day', retro: false, view: null, weatherName: 'clear',
-  money: 0, jobs: null, classic: null, nav: null, fx: null, fading: [], classicStart: false, shadows: true, touch: false,
+  money: 0, jobs: null, classic: null, nav: null, fx: null, fading: [], classicStart: false, shadows: true, touch: false, trafficR: 250,
 };
 window.__game = game;   // for automated tests
 window.__viewer = viewer;
@@ -61,6 +61,24 @@ function banner(title, sub = '', kind = '') {
 
 // Tile size for chunked meshes (?chunk=0 draws whole meshes, for comparison).
 const CHUNK = (() => { const q = new URLSearchParams(location.search).get('chunk'); return q != null && Number.isFinite(+q) ? +q : 160; })();
+
+// Traffic is simulated within this radius of the view (0: the whole map). Kept between visits.
+const TRAFFIC_R = [150, 250, 400, 600, 0];
+{
+  const saved = Number(localStorage.getItem('osmTrafficRadius') ?? 250);
+  $('startTraffic').value = String(TRAFFIC_R.includes(saved) ? saved : 250);
+  $('startTraffic').addEventListener('change', () => localStorage.setItem('osmTrafficRadius', $('startTraffic').value));
+}
+function setTrafficRadius(R) {
+  game.trafficR = R;
+  localStorage.setItem('osmTrafficRadius', String(R));
+  $('startTraffic').value = String(R);
+  const sim = game.sim;
+  if (!sim) return;
+  if (R > 0) sim.setFocus(camTarget.x, -camTarget.z, R, 0);
+  else { sim.setFocus(0); sim.seedVehicles(); sim.seedPeds(); }
+  flash(R > 0 ? `Traffic simulated ${R} m around you` : 'Traffic simulated on the whole map');
+}
 
 // ---------- touch ----------
 // On phones and tablets: stick and buttons (see touch.js), shadows off by default and a
@@ -88,6 +106,7 @@ async function buildWorld({ raw, hasBuildings, opts, terrain, traffic, view }) {
   game.retro = view?.retro ?? $('startRetro').checked;
   game.classicStart = view?.classic ?? $('startClassic').checked;
   game.shadows = view?.shadows ?? $('startShadows').checked;
+  game.trafficR = +$('startTraffic').value;
   game.view = view ?? null;
   game.weatherName = view ? 'custom' : $('startWeather').value;
   setStatus('Building the world ...');
@@ -123,14 +142,16 @@ function start(result, opts, traffic) {
   tview.setGraph(result.traffic);
   game.world = new WorldGrid(result.meshes, opts.half, result.objects);
   const T = result.traffic;
-  game.sim = T && T.paths.length ? new TrafficSim(T, {
-    seed: +traffic.tSeed || 1, vehicleDensity: traffic.tVehDens != null ? +traffic.tVehDens : 1,
-    pedDensity: traffic.tPedDens != null ? +traffic.tPedDens : 1, jaywalk: traffic.tJay ?? true, warmup: 20,
-  }) : null;
   // Start on the sidewalk closest to the origin.
   let sx = 0, sy = 0, best = Infinity;
   const N = T?.ped.nodes ?? [];
   for (let i = 0; i < N.length; i += 3) { const d = Math.hypot(N[i], N[i + 1]); if (d < best) { best = d; sx = N[i]; sy = N[i + 1]; } }
+  // Traffic around the player only (see TrafficSim.setFocus); no trajectory recording here.
+  game.sim = T && T.paths.length ? new TrafficSim(T, {
+    seed: +traffic.tSeed || 1, vehicleDensity: traffic.tVehDens != null ? +traffic.tVehDens : 1,
+    pedDensity: traffic.tPedDens != null ? +traffic.tPedDens : 1, jaywalk: traffic.tJay ?? true, warmup: 20, record: false,
+    focus: game.trafficR > 0 ? { x: sx, y: sy, r: game.trafficR } : null,
+  }) : null;
   game.player = new Player(game.world, sx, sy, Math.PI / 2);
   // Parked cars from the generator become vehicles you can take over; their static meshes
   // are hidden. Cars at the curb stay out of the simulation's obstacle list (they stand in
@@ -334,6 +355,7 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'KeyC') setColours(!game.semantic);
   else if (e.code === 'KeyM') $('minimap').hidden = !$('minimap').hidden;
   else if (e.code === 'KeyP') { game.paused = !game.paused; flash(game.paused ? 'Traffic paused' : 'Traffic running'); }
+  else if (e.code === 'KeyY') setTrafficRadius(TRAFFIC_R[(TRAFFIC_R.indexOf(game.trafficR) + 1) % TRAFFIC_R.length]);
   else if (e.code === 'KeyH') $('keys').hidden = !$('keys').hidden;
   else if (e.code === 'KeyN') {
     // Next preset after the current clock time, reached by running the clock forward.
@@ -535,6 +557,7 @@ function updateCamera(dt) {
   // Traffic and people are drawn only around the view (and a margin for their shadows).
   const hh = game.camH * Math.tan((cam.fov * Math.PI) / 360), r = Math.hypot(hh, hh * cam.aspect) * (game.tilt ? 2 : 1) + 25;
   tview.setCull({ x: tx, y: ty, r });
+  if (game.trafficR > 0) game.sim?.setFocus(tx, ty, game.trafficR, r);
 }
 
 let hudAt = 0;

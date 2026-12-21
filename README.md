@@ -95,6 +95,7 @@ start screen.
 | G | weather |
 | R | retro style |
 | M, P, H | map, pause traffic, help |
+| Y | traffic radius (150, 250, 400, 600 m, whole map) |
 
 On phones and tablets: a stick on the left points where to walk or drive (a full push runs;
 pointing behind a slow vehicle reverses), with Use, Jump / Brake, Fire and turret buttons on

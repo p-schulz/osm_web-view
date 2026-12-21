@@ -22,6 +22,9 @@ const PED_LOOK = 1.4;         // drivers project pedestrians this far ahead [s]
 // Seats: initial occupancy and arrivals per second at a free seat (scaled by pedestrian density).
 const SEAT_OCC = { bench: 0.3, picnic: 0.22, stop: 0.4 };
 const SEAT_RATE = { bench: 1 / 160, picnic: 1 / 260, stop: 1 / 45 };
+// Focus mode (free roam) keeps lanes at this share of the seeding density: what the whole
+// network settles to once seeded vehicles have left through sinks and only the sources feed it.
+const FOCUS_VEH = Number(globalThis.__focusVeh ?? 0.2);
 const PED_MARGIN = 1.0;       // and keep this much extra clearance [m]
 
 function mulberry32(a) {
@@ -76,6 +79,8 @@ export class TrafficSim {
     this.walkLen = G.links.reduce((s, l) => s + (l.cw < 0 ? l.len : 0), 0);
     this.sources = this.P.filter(p => p.source > 0);
     this.external = [];      // obstacles the simulation does not move: {x, y, h, yaw, L, W}
+    this.focus = null;       // free roam: simulate only around a point (see setFocus)
+    if (opts.focus) this.setFocus(opts.focus.x, opts.focus.y, opts.focus.r, 0);
     this.reset();
   }
 
@@ -88,6 +93,7 @@ export class TrafficSim {
   }
 
   reset() {
+    this.refocus = false;
     this.rng = mulberry32(this.o.seed * 9973 + 17);
     this.t = 0;
     this.acc = 0;
@@ -174,6 +180,7 @@ export class TrafficSim {
 
   tick() {
     this.updateSignals();
+    if (this.focus) this.focusStep();
     if (this.o.vehicles) {
       if (this.rail) this.rail.step(DT, this);
       this.extAll = this.rail ? this.external.concat(this.rail.obstacles) : this.external;
@@ -184,6 +191,148 @@ export class TrafficSim {
     if (this.o.peds) this.stepPeds();
     this.t += DT;
     if (this.o.record && this.t - this.lastRec >= 0.1 - 1e-6) { this.record(); this.lastRec = this.t; }
+  }
+
+  // ---------- focus (free roam) ----------
+  // Simulate only a disc of radius r around (x, y). Agents beyond r + 25 m are dropped; new
+  // ones appear between rIn (the edge of the view) and r at the seeding densities, so the
+  // disc stays populated as it moves. A jump (teleport) reseeds the whole disc. r <= 0: the
+  // whole network, as before.
+  setFocus(x, y, r, rIn = 0) {
+    if (!(r > 0)) { this.focus = null; return; }
+    const F = this.focus;
+    const jump = !!F && (Math.hypot(x - F.x, y - F.y) > Math.max(60, r * 0.5) || F.r !== r);
+    const ri = Math.max(0, Math.min(Math.ceil(rIn / 10) * 10, r - 30));
+    if (F && !jump) { F.x = x; F.y = y; F.rIn = ri; return; }
+    this.focus = { x, y, r, rIn: ri, acc: 0, walk: null };
+    if (this.vehicles) this.refocus = true;      // not while constructing: reset() seeds the disc
+  }
+  inFocus(x, y, band = false) {
+    const F = this.focus;
+    if (!F) return true;
+    const d2 = (x - F.x) ** 2 + (y - F.y) ** 2;
+    return d2 <= F.r * F.r && (!band || d2 >= F.rIn * F.rIn);
+  }
+  // Points every ~10 m along a lane (x, y, s), with a bounding circle.
+  laneSmp(L) {
+    const C = this._laneSmp ??= [];
+    if (C[L.id]) return C[L.id];
+    const n = Math.max(1, Math.round(L.len / 10)), pts = new Float32Array(n * 3), a = {};
+    let cx = 0, cy = 0;
+    for (let i = 0; i < n; i++) {
+      const s = ((i + 0.5) * L.len) / n;
+      posAt(L.pts, L.cum, s, a);
+      pts[i * 3] = a.x; pts[i * 3 + 1] = a.y; pts[i * 3 + 2] = s;
+      cx += a.x / n; cy += a.y / n;
+    }
+    let rad = 0;
+    for (let i = 0; i < n; i++) rad = Math.max(rad, Math.hypot(pts[i * 3] - cx, pts[i * 3 + 1] - cy));
+    return (C[L.id] = { pts, cx, cy, rad: rad + L.len / n, step: L.len / n });
+  }
+  laneNear(L) { const S = this.laneSmp(L), F = this.focus; return Math.hypot(S.cx - F.x, S.cy - F.y) - S.rad <= F.r; }
+  // Walking links inside the disc and in the spawn band, as sample positions every ~5 m.
+  focusWalk() {
+    const F = this.focus, W = F.walk;
+    if (W && Math.hypot(F.x - W.x, F.y - W.y) < 15 && W.rIn === F.rIn) return W;
+    const G = this.T.ped, r2 = F.r * F.r, ri2 = F.rIn * F.rIn;
+    if (!this._pedSmp) {
+      this._pedSmp = G.links.map((l, li) => {
+        if (l.cw >= 0) return null;
+        const n = Math.max(1, Math.round(l.len / 5)), pts = new Float32Array(n * 3), c = this.pedCum[li];
+        let cx = 0, cy = 0;
+        for (let i = 0; i < n; i++) {
+          const q = ((i + 0.5) * l.len) / n, a = posAt(l.pts, c, q, {});
+          pts[i * 3] = a.x; pts[i * 3 + 1] = a.y; pts[i * 3 + 2] = q; cx += a.x / n; cy += a.y / n;
+        }
+        let rad = 0;
+        for (let i = 0; i < n; i++) rad = Math.max(rad, Math.hypot(pts[i * 3] - cx, pts[i * 3 + 1] - cy));
+        return { pts, cx, cy, rad: rad + l.len / n, step: l.len / n };
+      });
+    }
+    const out = { x: F.x, y: F.y, rIn: F.rIn, disc: [], band: [], discN: 0, bandN: 0, len: 0, bandLen: 0 };
+    this._pedSmp.forEach((S, li) => {
+      if (!S || Math.hypot(S.cx - F.x, S.cy - F.y) - S.rad > F.r) return;
+      let qd = null, qb = null;
+      for (let i = 0; i < S.pts.length; i += 3) {
+        const d2 = (S.pts[i] - F.x) ** 2 + (S.pts[i + 1] - F.y) ** 2;
+        if (d2 > r2) continue;
+        (qd ??= []).push(S.pts[i + 2]);
+        if (d2 >= ri2) (qb ??= []).push(S.pts[i + 2]);
+      }
+      if (qd) { out.disc.push({ li, qs: qd }); out.discN += qd.length; out.len += qd.length * S.step; }
+      if (qb) { out.band.push({ li, qs: qb }); out.bandN += qb.length; out.bandLen += qb.length * S.step; }
+    });
+    return (F.walk = out);
+  }
+  focusStep() {
+    const F = this.focus;
+    if (this.refocus) {
+      this.refocus = false;
+      this.dropFar(0);
+      if (this.o.vehicles) this.seedVehicles();
+      if (this.o.peds) this.seedPeds();
+      return;
+    }
+    F.acc += DT;
+    if (F.acc < 0.5) return;
+    F.acc = 0;
+    this.dropFar(25);
+    if (this.o.vehicles) this.refillVehicles();
+    if (this.o.peds) this.refillPeds();
+  }
+  // The band is topped up to the walking density at once (the disc moves with a driving
+  // player faster than the trickle of newcomers), and seats entering it get their sitters.
+  refillPeds() {
+    const F = this.focus, W = this.focusWalk(), r2 = F.r * F.r, ri2 = F.rIn * F.rIn;
+    const all = this.o.pedDensity * this.walkLen / 30, cap = Math.min(1, (this.o.maxPeds ?? 1500) / Math.max(all, 1));
+    let have = 0;
+    for (const p of this.peds) {
+      if (p.seat) continue;
+      const d2 = (p.x - F.x) ** 2 + (p.y - F.y) ** 2;
+      if (d2 <= r2 && d2 >= ri2) have++;
+    }
+    const want = Math.round((this.o.pedDensity * W.bandLen / 30) * cap);
+    for (let i = Math.min(80, want - have); i > 0; i--) this.spawnPed(false);
+    for (const s of this.seats) {
+      const d2 = (s.x - F.x) ** 2 + (s.y - F.y) ** 2, band = d2 <= r2 && d2 >= ri2;
+      if (band && !s.band && !s.occ && this.rng() < Math.min(0.9, (SEAT_OCC[s.kind] ?? 0.3) * this.o.pedDensity)) this.spawnIdler(s, true);
+      s.band = band;
+    }
+  }
+  dropFar(margin) {
+    const F = this.focus, R2 = (F.r + margin) ** 2;
+    for (const v of [...this.vehicles]) if ((v.x - F.x) ** 2 + (v.y - F.y) ** 2 > R2) this.removeVehicle(v);
+    for (const p of [...this.peds]) if ((p.x - F.x) ** 2 + (p.y - F.y) ** 2 > R2) this.removePed(p);
+  }
+  // Lanes in the band below their seeding density get a vehicle now and then.
+  refillVehicles() {
+    const F = this.focus;
+    if (this.o.vehicleDensity <= 0 || this.vehicles.length >= (this.o.maxVehicles ?? 1200)) return;
+    const r2 = F.r * F.r, ri2 = F.rIn * F.rIn, at = this._refAt ??= {};
+    for (const L of this.P) {
+      if (L.kind !== 'lane' || L.bus || !this.laneNear(L)) continue;
+      const S = this.laneSmp(L), P = S.pts;
+      let nb = 0;
+      for (let i = 0; i < P.length; i += 3) { const d2 = (P[i] - F.x) ** 2 + (P[i + 1] - F.y) ** 2; if (d2 <= r2 && d2 >= ri2) nb++; }
+      if (!nb) continue;
+      let have = 0;
+      for (const u of this.occ[L.id]) { const d2 = (u.x - F.x) ** 2 + (u.y - F.y) ** 2; if (d2 <= r2 && d2 >= ri2) have++; }
+      const deficit = this.laneDensity(L) * nb * S.step - have;
+      if (deficit <= 0 || this.rng() > Math.min(1, deficit) * 0.5) continue;
+      // A random band sample on this lane, clear of other vehicles and of obstacles.
+      let pick = Math.floor(this.rng() * nb), s = -1;
+      for (let i = 0; i < P.length; i += 3) {
+        const d2 = (P[i] - F.x) ** 2 + (P[i + 1] - F.y) ** 2;
+        if (d2 <= r2 && d2 >= ri2 && pick-- === 0) { s = P[i + 2] + (this.rng() - 0.5) * S.step * 0.8; break; }
+      }
+      if (s < 6 || s > L.len - 1) continue;
+      if (!this.occ[L.id].every(u => Math.abs(u.s - s) > u.L + 9)) continue;
+      posAt(L.pts, L.cum, s, at);
+      if (this.extAll.some(o => Math.abs(o.x - at.x) < 12 && Math.abs(o.y - at.y) < 12)) continue;
+      const v = this.makeVehicle(this.pickType(L), L.id, s);
+      v.v = Math.min(L.vmax * v.f, 8 + this.rng() * 6);
+      if (L.sig && L.stopS >= s) v.v = Math.min(v.v, Math.sqrt(2 * 2.5 * Math.max(0, L.stopS - s - 1)));
+    }
   }
 
   // ---------- vehicles ----------
@@ -223,15 +372,16 @@ export class TrafficSim {
   seedVehicles() {
     const dens = this.o.vehicleDensity;
     if (dens <= 0) return;
+    const at = this._seedAt ??= {};
     for (const L of this.P) {
       if (L.kind !== 'lane' || L.bus) continue;
-      // Equilibrium density from the class flow (veh/s per lane) over a typical speed.
-      const q = (L.rank >= 9 ? 0.3 : L.rank >= 8 ? 0.16 : L.rank >= 7 ? 0.12 : L.rank >= 6 ? 0.08 : L.rank >= 5 ? 0.05 : L.rank >= 4 ? 0.03 : 0.01) * dens;
-      const k = q / Math.max(L.vmax * 0.8, 4);
+      if (this.focus && !this.laneNear(L)) continue;
+      const k = this.laneDensity(L);
       let s = L.len - this.rng() / k;
       while (s > 6) {
         const type = this.pickType(L);
-        const rearOk = this.occ[L.id].every(u => Math.abs(u.s - s) > u.L + 9);
+        const rearOk = this.occ[L.id].every(u => Math.abs(u.s - s) > u.L + 9) &&
+          (!this.focus || (posAt(L.pts, L.cum, s, at), this.inFocus(at.x, at.y)));
         if (rearOk) {
           const v = this.makeVehicle(type, L.id, s);
           v.v = Math.min(L.vmax * v.f, 8 + this.rng() * 6);
@@ -242,10 +392,16 @@ export class TrafficSim {
       }
     }
   }
+  // Equilibrium density (veh/m) from the class flow (veh/s per lane) over a typical speed.
+  laneDensity(L) {
+    const q = (L.rank >= 9 ? 0.3 : L.rank >= 8 ? 0.16 : L.rank >= 7 ? 0.12 : L.rank >= 6 ? 0.08 : L.rank >= 5 ? 0.05 : L.rank >= 4 ? 0.03 : 0.01) * this.o.vehicleDensity;
+    return (q / Math.max(L.vmax * 0.8, 4)) * (this.focus ? FOCUS_VEH : 1);
+  }
   spawnVehicles() {
     const dens = this.o.vehicleDensity;
     if (dens <= 0 || this.vehicles.length >= (this.o.maxVehicles ?? 1200)) return;
     for (const L of this.sources) {
+      if (this.focus && !this.inFocus(L.pts[0], L.pts[1])) continue;     // map edge far from the player
       if (this.rng() > L.source * dens * DT) continue;
       const type = this.pickType(L);
       const ty = VEHICLE_TYPES[type];
@@ -787,9 +943,12 @@ export class TrafficSim {
 
   // ---------- pedestrians ----------
   seedPeds() {
-    const n = this.pedTarget();
+    const n = this.pedTarget() - (this.peds.length - this.idle);
     for (let i = 0; i < n; i++) this.spawnPed(true);
-    for (const s of this.seats) if (this.rng() < Math.min(0.9, (SEAT_OCC[s.kind] ?? 0.3) * this.o.pedDensity)) this.spawnIdler(s, true);
+    for (const s of this.seats) {
+      if (s.occ || (this.focus && !this.inFocus(s.x, s.y))) continue;
+      if (this.rng() < Math.min(0.9, (SEAT_OCC[s.kind] ?? 0.3) * this.o.pedDensity)) this.spawnIdler(s, true);
+    }
   }
 
   // ---------- sitting and waiting ----------
@@ -856,17 +1015,33 @@ export class TrafficSim {
     p.life = p.age + 40 + 120 * this.rng();
     this.pedPose(p);
   }
-  pedTarget() { return Math.min(this.o.maxPeds ?? 1500, Math.round(this.o.pedDensity * this.walkLen / 30)); }
+  pedTarget() {
+    const max = this.o.maxPeds ?? 1500, all = this.o.pedDensity * this.walkLen / 30;
+    if (!this.focus) return Math.min(max, Math.round(all));
+    // The same density the whole network gets under its cap.
+    return Math.round((this.o.pedDensity * this.focusWalk().len / 30) * Math.min(1, max / Math.max(all, 1)));
+  }
   spawnPed(initial) {
     const G = this.T.ped;
     if (!G.links.length || this.walkLen <= 0) return null;
-    let r = this.rng() * this.walkLen, li = 0;
-    for (; li < G.links.length; li++) { const l = G.links[li]; if (l.cw >= 0) continue; if ((r -= l.len) <= 0) break; }
-    if (li >= G.links.length) li = G.links.findIndex(l => l.cw < 0);
-    if (li < 0) return null;
+    let li = 0, q;
+    if (this.focus) {
+      // Inside the disc when seeding, else in the band outside the view.
+      const W = this.focusWalk(), list = initial ? W.disc : W.band, tot = initial ? W.discN : W.bandN;
+      if (!tot) return null;
+      let r = this.rng() * tot, k = 0;
+      while (k < list.length - 1 && (r -= list[k].qs.length) > 0) k++;
+      li = list[k].li;
+      q = list[k].qs[Math.floor(this.rng() * list[k].qs.length)];
+    } else {
+      let r = this.rng() * this.walkLen;
+      for (; li < G.links.length; li++) { const l = G.links[li]; if (l.cw >= 0) continue; if ((r -= l.len) <= 0) break; }
+      if (li >= G.links.length) li = G.links.findIndex(l => l.cw < 0);
+      if (li < 0) return null;
+    }
     const l = G.links[li];
     const p = {
-      id: this.nextId++, link: li, q: this.rng() * l.len, dir: this.rng() < 0.5 ? 1 : -1,
+      id: this.nextId++, link: li, q: q ?? this.rng() * l.len, dir: this.rng() < 0.5 ? 1 : -1,
       v: 1.2 + 0.38 * this.rng(), off: (this.rng() - 0.5) * 1.0, state: 0, wait: 0,
       life: 80 + 220 * this.rng(), age: initial ? 1 + this.rng() * 60 : 0, out: 0,
       jay: this.rng() < 0.25, lastCw: -1, lastCwT: -99, gait: this.rng() * 6.28,
@@ -897,7 +1072,7 @@ export class TrafficSim {
     if (this.peds.length - this.idle < target && this.rng() < 0.5) this.spawnPed(false);
     // New arrivals at free seats and stops.
     for (const s of this.seats) {
-      if (s.occ) continue;
+      if (s.occ || (this.focus && !this.inFocus(s.x, s.y, true))) continue;
       if (this.rng() < (SEAT_RATE[s.kind] ?? 1 / 160) * this.o.pedDensity * DT) this.spawnIdler(s, false);
     }
     for (const p of [...this.peds]) {

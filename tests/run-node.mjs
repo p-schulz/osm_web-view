@@ -543,6 +543,37 @@ function trafficChecks(c, out) {
   check(pairs.size <= c.traffic.maxOverlaps, `vehicle overlaps ${pairs.size} > ${c.traffic.maxOverlaps}`);
   check(s.exited + s.parked > 20 && s.pedCrossings > 20, 'traffic throughput');
   check(movingSum / samples > 0.5, 'too many vehicles standing (gridlock)');
+  if (c.name === 'monaco') {
+    // Focus mode (free roam): only a 200 m disc around a point moving at 8 m/s is simulated;
+    // a teleport reseeds the disc at the new place.
+    const R = 200, F = { x: -300, y: 0 };
+    const tf = performance.now();
+    const fsim = new TrafficSim(structuredClone(T), { seed: 3, record: false, focus: { ...F, r: R } });
+    const inDisc = (sim, a) => Math.hypot(a.x - F.x, a.y - F.y) <= R;
+    let far = 0, minV = Infinity, minP = Infinity, sumV = 0, n = 0;
+    const ov = new Set();
+    for (let i = 0; i < 90 / DT; i++) {
+      F.x += 8 * DT;
+      fsim.setFocus(F.x, F.y, R, 60);
+      fsim.tick();
+      if (i % 10) continue;
+      for (const a of [...fsim.vehicles, ...fsim.peds]) far = Math.max(far, Math.hypot(a.x - F.x, a.y - F.y));
+      const nv = fsim.vehicles.filter(v => inDisc(fsim, v)).length, np = fsim.peds.filter(q => inDisc(fsim, q)).length;
+      minV = Math.min(minV, nv); minP = Math.min(minP, np); sumV += nv; n++;
+      for (const v of fsim.vehicles) for (const u of fsim.vehicles) if (u.id > v.id && Math.hypot(u.x - v.x, u.y - v.y) < 14 && !separated(obb(v), obb(u))) ov.add(`${v.id}:${u.id}`);
+    }
+    F.x = 250; F.y = -150;
+    fsim.setFocus(F.x, F.y, R, 60);
+    fsim.tick();
+    const after = { v: fsim.vehicles.filter(v => inDisc(fsim, v)).length, p: fsim.peds.filter(q => inDisc(fsim, q)).length, outside: [...fsim.vehicles, ...fsim.peds].filter(a => !inDisc(fsim, a)).length };
+    const fst = fsim.stats();
+    console.log(`  focus 200 m moving 8 m/s for 90 s in ${(performance.now() - tf).toFixed(0)} ms: ${(sumV / n).toFixed(0)} vehicles in the disc on average (min ${minV}), min ${minP} pedestrians, ` +
+      `farthest agent ${far.toFixed(0)} m, overlaps ${ov.size}, red-light entries ${fst.redEntries}; after a teleport ${after.v} vehicles, ${after.p} pedestrians, ${after.outside} outside`);
+    check(far <= R + 40, `focus: agent ${far.toFixed(0)} m from the focus`);
+    check(minV > 0 && minP > 0, `focus: disc emptied (${minV} vehicles, ${minP} pedestrians)`);
+    check(ov.size <= 3 && fst.redEntries === 0, `focus: ${ov.size} overlapping pairs, ${fst.redEntries} red-light entries`);
+    check(after.v > 0 && after.p > 0 && after.outside === 0, `focus: teleport reseeds ${JSON.stringify(after)}`);
+  }
   check(sim.vehicles.every(v => v.wait < 150), 'vehicle stuck for more than 150 s');
   if (sim.rail) {
     const m = sim.rail.metrics, kinds = {};
