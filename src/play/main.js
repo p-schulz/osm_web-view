@@ -17,7 +17,7 @@ import { readInput } from '../bundle.js';
 import { PRESET_ORDER, PRESET_LABEL, dayOfYear, formatClock } from '../lighting.js';
 import { districtIdAt, districtChain } from '../districts.js';
 import { NavGrid } from './nav.js';
-import { Effects } from './fx.js';
+import { Effects, Blood } from './fx.js';
 import { Jobs } from './jobs.js';
 import { Classic, maxHp } from './classic.js';
 import { TouchControls } from './touch.js';
@@ -144,6 +144,36 @@ function aimKeys(p) {
   return k;
 }
 
+// Blood and splatter: off by default, kept between visits.
+{
+  const b = $('startBlood');
+  b.checked = localStorage.getItem('osmBlood') === '1';
+  b.addEventListener('change', () => localStorage.setItem('osmBlood', b.checked ? '1' : '0'));
+}
+function setBlood(on) {
+  game.blood = on;
+  $('startBlood').checked = on;
+  localStorage.setItem('osmBlood', on ? '1' : '0');
+  game.gore?.setVisible(on);
+}
+// A vehicle driven through a fresh pool prints red tyre marks for about 15 m, fading out.
+function bloodyTyres(dt) {
+  const p = game.player;
+  if (p.mode !== 'car') return;
+  const c = p.car;
+  if (p.speed > 0.8 && game.gore.nearPool(p.x, p.y, Math.max(1.6, c.W * 0.8))) c.bloodyM = 15;
+  if (!(c.bloodyM > 0) || p.speed < 0.5) return;
+  c.trackAcc = (c.trackAcc ?? 0) + p.speed * dt;
+  const cx = Math.cos(p.yaw), cy = Math.sin(p.yaw), back = c.L / 2 - 0.7, side = c.W / 2 - 0.25;
+  while (c.trackAcc > 0.7 && c.bloodyM > 0) {
+    c.trackAcc -= 0.7; c.bloodyM -= 0.7;
+    for (const s of [-1, 1]) {
+      const x = p.x - cx * back - cy * side * s, y = p.y - cy * back + cx * side * s;
+      game.gore.track(x, y, game.gore.groundAt(x, y, p.h), p.yaw, 0.9 * Math.max(0, c.bloodyM / 15));
+    }
+  }
+}
+
 // ---------- touch ----------
 // On phones and tablets: stick and buttons (see touch.js), shadows off by default and a
 // lower pixel ratio. A touch on a desktop with a touch screen turns them on too.
@@ -191,6 +221,7 @@ async function buildWorld({ raw, hasBuildings, opts, terrain, traffic, view }) {
   game.controls = $('startControls').value;
   game.view = view ?? null;
   game.xmas = view?.xmas ?? $('startXmas').checked;
+  game.blood = $('startBlood').checked;
   game.weatherName = game.xmas ? 'xmas' : view ? (view.cycle ? 'cycle' : 'custom') : $('startWeather').value;
   setStatus('Building the world ...');
   await engine.setData({ raw, hasBuildings });
@@ -254,6 +285,9 @@ function start(result, opts, traffic) {
   // Phone-booth jobs, and classic mode (heat, police, weapons, the tank).
   game.nav = new NavGrid(game.world, { paths: T?.paths ?? [], parked: game.parked });
   game.fx = new Effects(viewer.scene);
+  // Blood and splatter (opt-in, start screen or U): stains on the ground near the body.
+  game.gore = new Blood(viewer.scene, (x, y, h) => { const g = game.world.height(x, y, h, 1.5); return Number.isNaN(g) ? h : g; });
+  game.gore.setVisible(game.blood);
   game.jobs = new Jobs({ game, scene: viewer.scene, flash, banner, deliverCar, districtAt: (x, y) => (game.districts ? districtIdAt(game.districts, x, y) : -1) });
   game.classic = new Classic({ game, nav: game.nav, fx: game.fx, jobs: game.jobs, flash, banner, lanes: () => game.jobs.lanePoints(), respawned: () => spawnCarNear() });
   const starter = spawnCarNear();
@@ -456,6 +490,7 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'Comma' || e.code === 'Period') viewer.animateTo(viewer.clock.hour + (e.code === 'Comma' ? -1 : 1), { dur: 0.8, dir: 'shortest' });
   else if (e.code === 'KeyG') { const L = game.xmas ? XMAS_ORDER : WEATHER_ORDER, i = L.indexOf(game.weatherName); setWeatherPreset(L[(i + 1) % L.length]); }
   else if (e.code === 'KeyR') { game.retro = !game.retro; applyLook(); flash(game.retro ? 'Retro pixel style' : 'Standard style'); }
+  else if (e.code === 'KeyU') { setBlood(!game.blood); flash(game.blood ? 'Blood and splatter on' : 'Blood and splatter off'); }
   else if (e.code === 'KeyB') { game.glow = !game.glow; applyLook(); flash(game.glow ? 'Glow on' : 'Glow off'); }
   else if (e.code === 'KeyV') { game.hideTrees = !game.hideTrees; viewer.setGroupVisible('vegetation', !game.hideTrees); flash(game.hideTrees ? 'Trees hidden' : 'Trees shown'); }
   else if (e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+') game.zoom = Math.max(0.35, game.zoom / 1.2);
@@ -644,6 +679,7 @@ viewer.onTick = () => {
   p.landed = 0;
   game.jobs.update(dt);
   game.fx.update(dt);
+  if (game.gore) { game.gore.update(dt, viewer.night); if (game.blood) bloodyTyres(dt); }
   for (let i = game.fading.length - 1; i >= 0; i--) { const v = game.fading[i]; v.out += dt; if (v.out >= 1.2) game.fading.splice(i, 1); }
   const near = v => Math.abs(v.x - p.x) < 220 && Math.abs(v.y - p.y) < 220;
   const cl = C.drawList();
@@ -676,7 +712,9 @@ function dodge(dt) {
     if (car && Math.abs(q.x - p.x) < 16 && Math.abs(q.y - p.y) < 16) {
       const vx = p.vx, vy = p.vy, sp = Math.hypot(vx, vy);
       const rx = q.x + (q.ox ?? 0) - p.x, ry = q.y + (q.oy ?? 0) - p.y;
-      if (sp > 1) {
+      // Below ~25 km/h everyone steps aside; a faster car catches about 60 % frozen in place.
+      const frozen = sp > 7 && ((Math.imul(q.id, 2654435761) >>> 0) % 100) < 60;
+      if (sp > 1 && !frozen) {
         const ux = vx / sp, uy = vy / sp;
         const along = rx * ux + ry * uy, side = -rx * uy + ry * ux;
         const clear = car.W / 2 + 1.1;
@@ -686,8 +724,12 @@ function dodge(dt) {
         }
       }
       if (distToVehicle(q.x + (q.ox ?? 0), q.y + (q.oy ?? 0), car) < 0.25) {
-        // Classic mode: hit at speed, the pedestrian is knocked down; otherwise the car stops.
-        if (game.classic.on && p.speed > 4) { game.classic.knockdown(q, p.x, p.y); game.classic.crime('knockdown', q.x, q.y); p.vx *= 0.85; p.vy *= 0.85; continue; }
+        // Hit at speed the pedestrian is run over (classic mode: a crime); slower, the car stops.
+        if (p.speed > 4) {
+          game.classic.knockdown(q, q.x - p.vx, q.y - p.vy, false, p.speed / 7);
+          if (game.classic.on) game.classic.crime('knockdown', q.x, q.y);
+          p.vx *= 0.85; p.vy *= 0.85; continue;
+        }
         p.vx *= 0.4; p.vy *= 0.4; p.bump = 0;
       }
     }

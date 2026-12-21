@@ -405,12 +405,22 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   await def.waitForSelector('#defaultMap:not([hidden])', { timeout: 10000 });
   // Christmas mode on the start screen fixes the weather to winter (and 24 December).
   await def.evaluate(() => { const x = document.querySelector('#startXmas'); x.checked = true; x.dispatchEvent(new Event('change')); });
+  await def.evaluate(() => { const b = document.querySelector('#startBlood'); b.checked = true; b.dispatchEvent(new Event('change')); });
   const xsel = await def.evaluate(() => ({ value: document.querySelector('#startWeather').value, disabled: document.querySelector('#startWeather').disabled }));
   const offer = await def.evaluate(() => ({ label: document.querySelector('#btn-default').textContent, info: document.querySelector('#defaultInfo').textContent, focus: document.activeElement?.id }));
   await def.click('#btn-default');
   await def.waitForFunction(() => window.__game?.running, null, { timeout: 60000 });
   const xm = await def.evaluate(() => { const g = window.__game, v = window.__viewer; return { name: g.weatherName, doy: v.clock.doy, cover: v.weather.snowCover, rain: v.weather.rain, cycle: !!v.cycle?.xmas }; });
   ok(xsel.value === 'xmas' && xsel.disabled && xm.name === 'xmas' && xm.doy === 358 && xm.cover >= 0.8 && xm.rain === 0 && xm.cycle, `Christmas mode ${JSON.stringify([xsel, xm])}`);
+  // Blood on: a pedestrian knocked down leaves a pool and splatter; U turns it off again.
+  const gore = await def.evaluate(() => {
+    const g = window.__game, q = g.sim?.peds[0] ?? { id: 1, x: g.player.x + 3, y: g.player.y, h: g.player.h, yaw: 0 };
+    g.classic.knockdown(q, q.x - 3, q.y, false, 1.5);
+    return { on: g.blood, pools: g.gore.pools.n, splats: g.gore.splats.n, stored: localStorage.getItem('osmBlood') };
+  });
+  await def.keyboard.press('u');
+  const goreOff = await def.evaluate(() => ({ on: window.__game.blood, shown: window.__game.gore.pools.mesh.visible, stored: localStorage.getItem('osmBlood') }));
+  ok(gore.on && gore.pools === 1 && gore.splats >= 2 && gore.stored === '1' && !goreOff.on && !goreOff.shown && goreOff.stored === '0', `blood toggle ${JSON.stringify([gore, goreOff])}`);
   const dm = await def.evaluate(() => { const g = window.__game; return { half: g.half, classic: g.classic.on, hud: !document.querySelector('#classicHud').hidden, edges: g.result.stats.roadEdges, cell: g.world.cell, relief: g.result.meshes.some(m => m.group === 'ground') }; });
   ok(/Stuttgart/.test(offer.label) && /full extent/.test(offer.info) && offer.focus === 'btn-default', `default map offered ${JSON.stringify(offer)}`);
   ok(dm.half === 200 && dm.classic && dm.hud && dm.edges > 10 && dm.cell === 1, `default map over its full bounds, classic mode ${JSON.stringify(dm)}`);

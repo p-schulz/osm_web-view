@@ -41,6 +41,7 @@ No build step; three.js and earcut are vendored.
 - Top-down camera, minimap, district names
 - Phone-booth jobs
 - Classic mode: heat, police, weapons and a tank
+- Optional blood and splatter: pedestrians can be run over, and the tyres leave red tracks
 
 <table>
 <tr>
@@ -101,6 +102,7 @@ start screen.
 | Y | traffic radius (150, 250, 400, 600 m, whole map) |
 | L | controls: mouse aim / turn and walk |
 | B | glow and colour grade |
+| U | blood and splatter |
 
 On phones and tablets: a stick on the left points where to walk or drive (a full push runs;
 pointing behind a slow vehicle reverses), with Use, Jump / Brake, Fire and turret buttons on

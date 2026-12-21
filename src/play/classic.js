@@ -259,7 +259,7 @@ export class Classic {
   blast(x, y, h, r, dmg, source = null) {
     const g = this.game, p = g.player;
     for (const q of [...(g.sim?.peds ?? [])]) {
-      if (Math.abs(q.x - x) < r && Math.abs(q.y - y) < r && Math.hypot(q.x - x, q.y - y) < r) { this.knockdown(q, x, y); this.crime('knockdown', q.x, q.y); }
+      if (Math.abs(q.x - x) < r && Math.abs(q.y - y) < r && Math.hypot(q.x - x, q.y - y) < r) { this.knockdown(q, x, y, false, 1.4); this.crime('knockdown', q.x, q.y); }
     }
     for (const u of this.police) if (u.officer && dist(u.officer, { x, y }) < r) { this.knockdown(u.officer, x, y, true); u.officer = null; this.crime('police', x, y); }
     const vs = [...(g.sim?.vehicles ?? []), ...g.parked, ...this.police.map(u => u.car)];
@@ -276,11 +276,13 @@ export class Classic {
     this.health -= n; this.hurt = 0;
     if (this.health <= 0) { this.health = 0; this.bust('knockout'); }
   }
-  // A pedestrian (from the simulation, or an officer) falls over and fades after a while.
-  knockdown(q, fx, fy, officer = false) {
-    const sim = this.game.sim;
+  // A pedestrian (from the simulation, or an officer) falls over and fades after a while;
+  // pushed away from (fx, fy). power: how hard (blood and splatter, when on).
+  knockdown(q, fx, fy, officer = false, power = 1) {
+    const g = this.game, sim = g.sim;
     if (!officer && sim?.peds.includes(q)) sim.removePed(q);
     const yaw = Math.atan2(q.y - fy, q.x - fx) || q.yaw;
+    if (g.blood && g.gore) g.gore.hit(q.x + (q.ox ?? 0), q.y + (q.oy ?? 0), q.h, Math.cos(yaw), Math.sin(yaw), power);
     this.downed.push({ id: q.id, size: q.size ?? 1, gait: 0, state: 1, shirt: q.shirt ?? 0, shirtHex: q.shirtHex, scale: q.scale ?? 1,
       x: q.x + (q.ox ?? 0), y: q.y + (q.oy ?? 0), h: q.h, px: q.x + (q.ox ?? 0), py: q.y + (q.oy ?? 0), ph: q.h, yaw, pyaw: yaw, fall: 0.01, t: 0 });
     this.stats.knockdowns++;
@@ -324,10 +326,10 @@ export class Classic {
     this.ctx.fx.tracer(ox, oy, oh, ex, ey, best?.kind === 'vehicle' ? p.h + 1.0 : oh - 0.2);
     this.crime('shot', p.x, p.y);
     if (!best) return;
-    if (best.kind === 'ped') { this.knockdown(best.o, p.x, p.y); this.crime('knockdown', best.o.x, best.o.y); }
+    if (best.kind === 'ped') { this.knockdown(best.o, p.x, p.y, false, 0.6); this.crime('knockdown', best.o.x, best.o.y); }
     else if (best.kind === 'officer') {
       const u = this.police.find(q => q.officer === best.o);
-      this.knockdown(best.o, p.x, p.y, true);
+      this.knockdown(best.o, p.x, p.y, true, 0.6);
       if (u) { u.officer = null; u.car.siren = false; this.orphan(u); }
       this.crime('police', p.x, p.y);
     } else this.damage(best.o, 22, 'shot');

@@ -565,6 +565,7 @@ place search and bundle/OSM file loading.
 | G | weather: clear → fog → rain → heavy rain |
 | R | retro pixel style on / off |
 | V | hide / show trees |
+| U | blood and splatter on / off |
 | M, P, H | minimap, pause traffic, hide the key help |
 | E at the booth | answer the phone (a job) |
 | K | classic mode on / off |
@@ -586,8 +587,20 @@ place search and bundle/OSM file loading.
 - **Vehicles:** the vehicle you take over leaves the simulation. Arcade handling per type:
   top speed, acceleration, wheelbase and grip differ between car, van, truck and bus.
   Collisions with buildings and vehicles stop you or bounce you off. Vehicles you leave stay
-  parked. Simulated traffic stops for you and for parked vehicles, and pedestrians step
-  aside.
+  parked. Simulated traffic stops for you and for parked vehicles.
+- **Pedestrians and your car:** below about 25 km/h everyone steps aside. Faster, about 60 %
+  of them (fixed per pedestrian) freeze and do not. A pedestrian hit above 4 m/s (14 km/h)
+  is run over: they fall, fade after 7 s and leave the simulation, and the car loses 15 % of
+  its speed. Slower, the car stops. In classic mode it is a crime (heat 0.6).
+- **Blood and splatter** (start-screen checkbox, U in the game, off by default, remembered in
+  the browser; `Blood` in `src/play/fx.js`). Running over, shooting or blasting a pedestrian
+  throws a cone of droplets along the hit, three to six splats up to about 6 m ahead and a
+  pool that spreads over 3 s. Stains darken from fresh red to brown over 70 s and fade after
+  about 2 min; droplets look darker at night. A car driven through a fresh pool (under 90 s
+  old) leaves red tyre prints from the rear wheels for 15 m, fading as they go. Everything is
+  instanced (about 1,100 decals and 900 droplets at most, the oldest replaced first) and lies
+  on the walk grid's ground, so stains on a roof stay on the roof. Turned off, the stains are
+  hidden and no new ones are made.
 - **World:** heights and building outlines come from the generated mesh. Every walkable
   surface is rasterised into two height layers (lowest and highest), so you can drive on a
   bridge or under it. Building roofs, tree trunks, lamp posts, bollards and other furniture,
@@ -648,15 +661,14 @@ the generator page, or K in the game; `src/play/classic.js`). Police, heat, a pi
   you to a fast car run back to theirs. Cars no longer needed drive off and fade.
 - **Pistol** (Q, on foot): 30 m, auto-aim within 12° of where you face, stopped by buildings,
   a tracer and a muzzle flash. Pedestrians and officers hit fall over and fade after a few
-  seconds; there is no blood. Vehicles take 22 points per hit.
+  seconds; with blood on (see above) they bleed. Vehicles take 22 points per hit.
 - **Damage.** Vehicles have hit points (car 260, van 320, bus and truck 520, police 340,
   tank 2,500). Collisions above 4 m/s (14 km/h) damage both sides, 7 per m/s above that, the
   vehicle you drive taking 80 % of it: a car survives about four crashes at 50 km/h or ten at
   30 km/h, or a dozen pistol rounds; a tank shell still destroys it. At zero a vehicle burns for 2 s (4 s
   with you in it: get out) and explodes: a fireball, smoke, a 6 m blast that knocks people
   down and damages vehicles, and a smoking wreck that stays. Wrecked traffic leaves the
-  simulation. In classic mode a car hitting a pedestrian above 4 m/s knocks them down instead
-  of stopping.
+  simulation. A car hitting a pedestrian above 4 m/s knocks them down (see free roam above).
 - **Health** 100: vehicles hitting you on foot above 3 m/s and blasts hurt, and it comes back
   slowly after 8 s without damage. At zero: *Knocked out*.
 - **Arrested / Knocked out.** The job fails, you pay a fine (10 %, at least $100) or a
@@ -1087,6 +1099,9 @@ pedestrian down and raises the heat, at heat 2 a police car arrives and drives (
 lit), an arrest sends the player back to the booth with no heat or police, and the tank can be
 entered (heat 3), its turret turned and its gun fired. Classic mode stays on while you sit in
 the tank.
+
+Blood (e2e): with the start-screen checkbox on, a pedestrian knocked down leaves one pool and
+at least two splats; U turns it off, hides the stains and stores the choice.
 
 Traffic (Node): on the synthetic set (300 s at triple vehicle density, also on terrain) and on
 Monaco ±600 m (300 s), the test checks that connector endpoints and conflicts are consistent
