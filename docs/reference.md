@@ -167,7 +167,7 @@ Key steps:
   Inference is also suppressed for a side when a separately mapped footway runs parallel next
   to it, or when a parallel carriageway leaves no room (dual-carriageway medians).
   `sidewalk=separate` and `no` are always respected.
-- **Terrain and grading** (toggle). Terrain Tiles (terrarium PNG, z15, about 3–5 m per pixel,
+- **Terrain and grading** (toggle, off by default on both pages). Terrain Tiles (terrarium PNG, z15, about 3–5 m per pixel,
   source data typically 10–30 m) are resampled to a local grid. Road and path lines are
   densified to 8 m and sampled. Their heights are then smoothed along the network:
   screened-Poisson smoothing over about 12 m, then a grade limiter at 20 %, which removes DEM
@@ -202,7 +202,10 @@ Key steps:
   - **Ground:** on terrain the ground follows the formation, but carriageways win where both
     meet.
 - **Buildings.** Footprints come from `building=*` ways and multipolygons (courtyards as
-  holes). `building:part` polygons replace the outline they lie in.
+  holes). `building:part` polygons replace the outline they lie in. Underground structures
+  are left out: `location=underground`, `tunnel=yes`, all `level` values below zero, or a
+  negative `layer` without `height`, `building:levels` or `location=surface` (station
+  levels and garages would otherwise stand on the ground above them, often across a road).
   - **Heights:** from `height`, `min_height`, `building:levels`, `building:min_level`,
     `roof:levels` and `roof:height`. Otherwise a default by type (house 2 levels, apartments
     4–7, office 4–8, industrial 2 × 4 m, …) or by footprint area. Defaults are deterministic
@@ -307,7 +310,9 @@ around the streets (`src/landscape.js`):
   beyond that the spacing grows. The trees are low-poly: a hexagonal trunk with a faceted
   crown or a cone.
 - **Barriers.** `barrier=hedge|fence|wall|city_wall|retaining_wall|guard_rail`, extruded along
-  the way with typed defaults or `width`/`height` tags.
+  the way with typed defaults or `width`/`height` tags. Parts more than 0.3 m inside a
+  carriageway on the same level are left out (the road is drawn wider than the street is,
+  or the line is mapped loosely), so a wall never stands on a lane.
 - **Street furniture** from nodes:
   - `highway=street_lamp` (pole with an arm toward the nearest road). Where none are mapped,
     lamps are inferred along streets with a sidewalk (on the road or mapped separately): 0.7 m
@@ -320,7 +325,11 @@ around the streets (`src/landscape.js`):
     `advertising=column`.
 
   Objects mapped on a road centreline move to the curb, and everything stands on the sidewalk
-  or path surface where there is one.
+  or path surface where there is one. Lamps, furniture, mapped trees and traffic signs that
+  fall inside a carriageway move to the curb on their side (0.5–0.9 m behind it); where that
+  lands in the next carriageway (a median between two roads drawn too wide) they are left out.
+  Inferred lamps skip such spots. Collision shapes follow the objects: bicycle racks are a
+  capsule along the row, long props a capsule along their length.
 - **Land use.** `landuse=residential|commercial|retail|industrial|port|depot|railway|military|
   education|religious|institutional`, and school, university, hospital and civic grounds
   (`amenity=*`). They are draped like land cover, below it, as paved ground per use:
@@ -566,7 +575,7 @@ place search and bundle/OSM file loading.
 | R | retro pixel style on / off |
 | V | hide / show trees |
 | U | blood and splatter on / off |
-| M, P, H | minimap, pause traffic, hide the key help |
+| M, P, H | minimap, pause traffic, show / hide the key help (it fades out 15 s after it appears) |
 | E at the booth | answer the phone (a job) |
 | K | classic mode on / off |
 | Q | classic mode: fire the pistol (on foot) or the tank gun |
@@ -586,8 +595,12 @@ place search and bundle/OSM file loading.
   needs the officer on your level.
 - **Vehicles:** the vehicle you take over leaves the simulation. Arcade handling per type:
   top speed, acceleration, wheelbase and grip differ between car, van, truck and bus.
-  Collisions with buildings and vehicles stop you or bounce you off. Vehicles you leave stay
-  parked. Simulated traffic stops for you and for parked vehicles.
+  Collisions with buildings and vehicles stop you or bounce you off. Meeting a wall, post or
+  barrier at a shallow angle (up to about 35°), the car glances off: it slides past with a
+  little speed lost and turns slightly away, and only the part of the speed into the obstacle
+  counts as a crash. Head-on it stops. A turn that would swing the body into something is
+  refused. Vehicles you leave stay parked. Simulated traffic stops for you and for parked
+  vehicles.
 - **Pedestrians and your car:** below about 25 km/h everyone steps aside. Faster, about 60 %
   of them (fixed per pedestrian) freeze and do not. A pedestrian hit above 4 m/s (14 km/h)
   is run over: they fall, fade after 7 s and leave the simulation, and the car loses 15 % of
@@ -604,7 +617,11 @@ place search and bundle/OSM file loading.
 - **World:** heights and building outlines come from the generated mesh. Every walkable
   surface is rasterised into two height layers (lowest and highest), so you can drive on a
   bridge or under it. Building roofs, tree trunks, lamp posts, bollards and other furniture,
-  walls, fences and hedges, and water without a road over it are blocked. *V* hides the
+  walls, fences and hedges, and water without a road over it are blocked. Buildings, water
+  and stairs use the 1 m grid; trunks, posts and furniture are exact circles and barriers
+  exact thick segments (a hash of 4 m buckets), tested against the walker (0.25 m) and
+  against a vehicle's whole rectangle, so a car passes a post with centimetres to spare and
+  can weave between bollards. Vehicles roll over barriers lower than 0.3 m. *V* hides the
   trees when their crowns hide the street.
 - **Clock and weather:** the clock runs at one minute per second (a day in 24 minutes)
   unless the generator page handed over its own rate. The start screen picks the start time
@@ -676,6 +693,9 @@ the generator page, or K in the game; `src/play/classic.js`). Police, heat, a pi
 - **The tank.** Classic mode parks one in the generated region: in a military area if there is
   one, else industrial land, else a parking lot, else open paved or green ground, at least
   60 m from the booth and with room for its 7.4 × 3.6 m footprint. The minimap marks it.
+  When classic mode starts, a banner tells where it is (*Army tank: unguarded, 770 m east, on
+  industrial land in …*), and for 45 s, or until you are within 20 m, the edge arrow points
+  to it (after a running job, before the ringing phone) and its minimap pin blinks.
   It turns on the spot, tops out at 40 km/h, shoves parked cars and wrecks aside and crushes
   what it runs into. Z / X turn the turret, Q fires a shell (70 m/s, 90 m range, every 1.4 s)
   that explodes on buildings, vehicles or people with a 7 m blast.
@@ -1100,6 +1120,13 @@ pedestrian down and raises the heat, at heat 2 a police car arrives and drives (
 lit), an arrest sends the player back to the booth with no heat or police, and the tank can be
 entered (heat 3), its turret turned and its gun fired. Classic mode stays on while you sit in
 the tank.
+
+Driving past objects (Node): a car keeps its speed between posts 0.3 m beside its body, stops
+at a post in its path, glances along a wall met at 10° at more than 8 m/s, rolls over a
+kerb-high barrier and is stopped by a fence.
+
+Tank hint and key help (e2e): classic mode on the default map starts the tank hint (arrow
+target in its green); the key help is gone after 15 s. Terrain is off by default on both pages.
 
 Blood (e2e): with the start-screen checkbox on, a pedestrian knocked down leaves one pool and
 at least two splats; U turns it off, hides the stains and stores the choice.

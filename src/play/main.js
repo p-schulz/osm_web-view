@@ -50,6 +50,16 @@ window.__viewer = viewer;
 function setStatus(msg, kind = '') { const s = $('status'); s.textContent = msg; s.className = kind; }
 let flashTimer;
 function flash(msg) { const f = $('flash'); f.textContent = msg; f.hidden = false; clearTimeout(flashTimer); flashTimer = setTimeout(() => (f.hidden = true), Math.max(1800, msg.length * 55)); }
+// The key help fades out 15 s after it is shown (at the start and on H).
+let keysTimer, keysHide;
+function showKeys(on = true) {
+  const k = $('keys');
+  clearTimeout(keysTimer); clearTimeout(keysHide);
+  k.classList.remove('fade');
+  k.hidden = !on;
+  if (on) keysTimer = setTimeout(() => { k.classList.add('fade'); keysHide = setTimeout(() => (k.hidden = true), 1000); }, KEYS_SECONDS * 1000);
+}
+const KEYS_SECONDS = 15;
 // Large centred message (job briefings, results, arrests).
 let bannerTimer2;
 function banner(title, sub = '', kind = '') {
@@ -290,15 +300,17 @@ function start(result, opts, traffic) {
   game.gore = new Blood(viewer.scene, (x, y, h) => { const g = game.world.height(x, y, h, 1.5); return Number.isNaN(g) ? h : g; });
   game.gore.setVisible(game.blood);
   game.jobs = new Jobs({ game, scene: viewer.scene, flash, banner, deliverCar, districtAt: (x, y) => (game.districts ? districtIdAt(game.districts, x, y) : -1) });
-  game.classic = new Classic({ game, nav: game.nav, fx: game.fx, jobs: game.jobs, flash, banner, lanes: () => game.jobs.lanePoints(), respawned: () => spawnCarNear() });
+  game.classic = new Classic({ game, nav: game.nav, fx: game.fx, jobs: game.jobs, flash, banner, lanes: () => game.jobs.lanePoints(), respawned: () => spawnCarNear(),
+    placeName: (x, y) => { const D = game.districts, id = D ? districtIdAt(D, x, y) : -1; return id >= 0 ? districtChain(D, id)[0] : null; } });
   const starter = spawnCarNear();
   buildMinimap();
   $('start').hidden = true;
-  for (const id of ['hud', 'minimap', 'keys', 'clock', 'money', 'touch']) $(id).hidden = false;
+  for (const id of ['hud', 'minimap', 'clock', 'money', 'touch']) $(id).hidden = false;
+  showKeys();
   game.running = true;
   setControls(game.controls, true);
-  flash(`The phone at the booth next to you is ringing. Walk up and ${game.touch ? 'tap Answer' : 'press E to answer'}.${starter ? ' Your car is parked right here.' : ''}`);
   if (game.classicStart) setClassic(true);
+  flash(`The phone at the booth next to you is ringing. Walk up and ${game.touch ? 'tap Answer' : 'press E to answer'}.${starter ? ' Your car is parked right here.' : ''}`);
 }
 
 function setShadows(on, quiet = false) {
@@ -482,7 +494,7 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'KeyP') { game.paused = !game.paused; flash(game.paused ? 'Traffic paused' : 'Traffic running'); }
   else if (e.code === 'KeyL') setControls(game.controls === 'standard' ? 'turn' : 'standard');
   else if (e.code === 'KeyY') setTrafficRadius(TRAFFIC_R[(TRAFFIC_R.indexOf(game.trafficR) + 1) % TRAFFIC_R.length]);
-  else if (e.code === 'KeyH') $('keys').hidden = !$('keys').hidden;
+  else if (e.code === 'KeyH') showKeys($('keys').hidden);
   else if (e.code === 'KeyN') {
     // Next preset after the current clock time, reached by running the clock forward.
     const h = viewer.clock.hour, next = PRESET_ORDER.map(n => [n, ((viewer.presetHour(n) - h) % 24 + 24) % 24]).filter(x => x[1] > 0.2).sort((a, b) => a[1] - b[1])[0];
@@ -598,8 +610,9 @@ function spawnCarNear() {
     const c = Math.cos(yaw), s = Math.sin(yaw);
     for (let a = -L / 2; a <= L / 2 + 1e-6; a += L / 4) for (let b = -W / 2; b <= W / 2 + 1e-6; b += W / 2) {
       const px = x + a * c - b * s, py = y + a * s + b * c, h = w.height(px, py, h0, 0.6);
-      if (Number.isNaN(h) || Math.abs(h - h0) > 0.35 || w.blockedCar(px, py, h0)) return null;
+      if (Number.isNaN(h) || Math.abs(h - h0) > 0.35) return null;
     }
+    if (w.carBlocked(x, y, yaw, L + 0.4, W + 0.4, h0)) return null;
     const me = { x, y, yaw, L: L + 0.8, W: W + 0.8 };
     for (const o of others) if (Math.abs(o.x - x) < 12 && Math.abs(o.y - y) < 12 && obbPush(me, o)) return null;
     if (booth && obbPush(me, booth)) return null;
@@ -816,7 +829,8 @@ function updateHud() {
 // Arrow at the screen edge toward the current objective when it is off-screen.
 const _v3 = new THREE.Vector3();
 function updateArrow() {
-  const tg = game.jobs?.target(), el = $('arrow');
+  // A running job first, then the tank hint, then the ringing booth.
+  const jt = game.jobs?.target(), tg = jt && !jt.booth ? jt : game.classic?.hintTarget() ?? jt, el = $('arrow');
   if (!tg) { el.hidden = true; return; }
   const p = game.player, d = Math.hypot(tg.x - p.x, tg.y - p.y);
   _v3.set(tg.x, (tg.h ?? p.h) + 1, -tg.y).project(viewer.camera);
@@ -848,7 +862,7 @@ function buildMinimap() {
   // Buildings from the blocking grid.
   const n = world.n, img = ctx.createImageData(n, n);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const o = ((n - 1 - j) * n + i) * 4, b = world.block[j * n + i] > -Infinity || world.ovTop[j * n + i] > -Infinity || world.barTop[j * n + i] > -Infinity;
+    const o = ((n - 1 - j) * n + i) * 4, b = world.block[j * n + i] > -Infinity || world.ovTop[j * n + i] > -Infinity || world.objTop[j * n + i] > -Infinity;
     img.data[o] = b ? 92 : 0; img.data[o + 1] = b ? 92 : 0; img.data[o + 2] = b ? 98 : 0; img.data[o + 3] = b ? 255 : 0;
   }
   const tmp = document.createElement('canvas');
@@ -973,7 +987,7 @@ function drawMinimap() {
     ctx.fill(); ctx.stroke();
   };
   const C = game.classic;
-  if (C?.on && C.tank && !(p.mode === 'car' && p.car === C.tank)) pin(C.tank.x, C.tank.y, '#9bb06a', 5, 'square');
+  if (C?.on && C.tank && !(p.mode === 'car' && p.car === C.tank) && !(C.tankHint > 0 && !blink)) pin(C.tank.x, C.tank.y, '#9bb06a', C.tankHint > 0 ? 6.5 : 5, 'square');
   const tg = game.jobs?.target();
   if (game.jobs?.boothPos) pin(game.jobs.boothPos.x, game.jobs.boothPos.y, game.jobs.state === 'ringing' && blink ? '#ffd040' : '#2f7d6d', 4.5, 'square');
   if (tg && !tg.booth) pin(tg.x, tg.y, `#${tg.color.toString(16).padStart(6, '0')}`, 6);

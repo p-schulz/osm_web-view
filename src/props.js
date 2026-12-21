@@ -365,6 +365,8 @@ export function emitProps(ms, C, o, feat, counts) {
       if (Math.abs(q.x) > half - q.r - 1 || Math.abs(q.y) > half - q.r - 1) return false;
       if (C.inBuilding(q, q.r + 0.2) || C.nearWay(q, wayClear ?? q.r + 0.4) || C.onBare(q) || occupied(q.x, q.y, q.r)) return false;
     }
+    // The corners too: a circle's centre clear of the ways does not keep a wide item off them.
+    for (const a of [-1, 1]) for (const b of [-1, 1]) if (C.nearWay(at(at(c, u, a * item.len / 2), n, b * item.wid / 2), wayClear ?? 0.4)) return false;
     // Flat enough, and all on the same surface kind (not half on a plaza).
     const pts = [...corners(c, u, item.len, item.wid), c];
     const hs = pts.map(heightAt);
@@ -375,7 +377,7 @@ export function emitProps(ms, C, o, feat, counts) {
     if (item.seats) out.seats.push(...item.seats(c, u, n, lo));
     if (item.bikes) counts.parkedBikes = (counts.parkedBikes ?? 0) + item.bikes;
     for (const q of cs) addOcc(q.x, q.y, q.r);
-    if (item.len > 2 * item.wid) {
+    if (item.len > 1.25 * item.wid) {     // a capsule along the long side; round things a circle
       const a = at(c, u, -item.len / 2 + item.wid / 2), b = at(c, u, item.len / 2 - item.wid / 2);
       out.lines.push({ pts: Float32Array.of(a.x, a.y, b.x, b.y), w: item.wid });
     } else out.points.push(c.x, c.y, Math.max(item.len, item.wid) / 2);

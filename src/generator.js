@@ -38,7 +38,7 @@ export const DEFAULTS = {
   controls: true,           // stop / give-way lines and turn arrows
   crossings: true,
   crossingWidth: 3.0,
-  terrain: true,
+  terrain: false,           // AWS Terrain Tiles (off by default; the page checkbox)
   ground: true,
   railways: true,
   railDetail: true,         // sleepers

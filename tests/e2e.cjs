@@ -45,6 +45,7 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 
+  const ok0 = {};
   let overpassCalls = 0;
   await page.route('https://nominatim.openstreetmap.org/**', route => route.fulfill({
     contentType: 'application/json',
@@ -59,6 +60,8 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   });
 
   await page.goto(BASE);
+  ok0.terrainOff = !(await page.isChecked('#terrain'));   // off by default
+  await page.check('#terrain');
   await page.fill('#q', 'Test Square Munich');
   await page.press('#q', 'Enter');
   await page.waitForFunction(() => /triangles/.test(document.querySelector('#status').textContent), null, { timeout: 30000 });
@@ -67,6 +70,7 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   ok(overpassCalls === 1, `expected 1 Overpass call, got ${overpassCalls}`);
   ok(/29 road edges/.test(status), `status: ${status}`);
   ok(tiles > 0 && /Terrain \d+ m at origin/.test(status), `terrain: ${tiles} tiles, status ${status}`);
+  ok(ok0.terrainOff, 'terrain checkbox off by default');
   const scene = await page.evaluate(() => {
     const v = window.__viewer;
     const ground = v.meshes.find(m => m.userData.group === 'ground');
@@ -418,7 +422,7 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   await def.evaluate(() => { const x = document.querySelector('#startXmas'); x.checked = true; x.dispatchEvent(new Event('change')); });
   await def.evaluate(() => { const b = document.querySelector('#startBlood'); b.checked = true; b.dispatchEvent(new Event('change')); });
   const xsel = await def.evaluate(() => ({ value: document.querySelector('#startWeather').value, disabled: document.querySelector('#startWeather').disabled }));
-  const offer = await def.evaluate(() => ({ label: document.querySelector('#btn-default').textContent, info: document.querySelector('#defaultInfo').textContent, focus: document.activeElement?.id }));
+  const offer = await def.evaluate(() => ({ terrainOff: !document.querySelector('#terrain').checked, label: document.querySelector('#btn-default').textContent, info: document.querySelector('#defaultInfo').textContent, focus: document.activeElement?.id }));
   await def.click('#btn-default');
   await def.waitForFunction(() => window.__game?.running, null, { timeout: 60000 });
   const xm = await def.evaluate(() => { const g = window.__game, v = window.__viewer; return { name: g.weatherName, doy: v.clock.doy, cover: v.weather.snowCover, rain: v.weather.rain, cycle: !!v.cycle?.xmas }; });
@@ -432,8 +436,13 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   await def.keyboard.press('u');
   const goreOff = await def.evaluate(() => ({ on: window.__game.blood, shown: window.__game.gore.pools.mesh.visible, stored: localStorage.getItem('osmBlood') }));
   ok(gore.on && gore.pools === 1 && gore.splats >= 2 && gore.stored === '1' && !goreOff.on && !goreOff.shown && goreOff.stored === '0', `blood toggle ${JSON.stringify([gore, goreOff])}`);
+  // Classic mode at the start: a banner says where the tank is and the edge arrow points there;
+  // the key help fades out after 15 s.
+  const tankHint = await def.evaluate(() => { const C = window.__game.classic; return { hint: C.tankHint, tank: !!C.tank, target: C.hintTarget(), keys: !document.querySelector('#keys').hidden }; });
+  const keysGone = await def.waitForFunction(() => document.querySelector('#keys').hidden, null, { timeout: 30000 }).then(() => true).catch(() => false);
+  ok(tankHint.tank && tankHint.hint > 0 && tankHint.target?.color === 0x9bb06a && tankHint.keys && keysGone, `tank hint and key help ${JSON.stringify({ ...tankHint, keysGone })}`);
   const dm = await def.evaluate(() => { const g = window.__game; return { half: g.half, classic: g.classic.on, hud: !document.querySelector('#classicHud').hidden, edges: g.result.stats.roadEdges, cell: g.world.cell, relief: g.result.meshes.some(m => m.group === 'ground') }; });
-  ok(/Stuttgart/.test(offer.label) && /full extent/.test(offer.info) && offer.focus === 'btn-default', `default map offered ${JSON.stringify(offer)}`);
+  ok(/Stuttgart/.test(offer.label) && /full extent/.test(offer.info) && offer.focus === 'btn-default' && offer.terrainOff, `default map offered (terrain off) ${JSON.stringify(offer)}`);
   ok(dm.half === 200 && dm.classic && dm.hud && dm.edges > 10 && dm.cell === 1, `default map over its full bounds, classic mode ${JSON.stringify(dm)}`);
   await def.close();
   const auto = await defaultMap('#play');

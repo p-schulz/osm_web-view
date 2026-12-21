@@ -223,6 +223,44 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
     }
     return false;
   };
+  // Carriageways: a point more than 0.3 m inside a road's edge on the same level (the road is
+  // drawn wider than the street is, or the object is mapped loosely). Barriers leave those
+  // parts out; posts, lamps and trees move to the curb on their side. Either way they neither
+  // stand on the road nor stop the traffic.
+  const carriageway = q => {
+    let best = null;
+    for (const it of ways.query(q, 25)) {
+      const e = it.data.road;
+      if (!e || e.prof.bridge || e.prof.layer < 0) continue;
+      const c = closestOnSegment(q, it.a, it.b), d = Math.hypot(c.x - q.x, c.y - q.y);
+      const left = (it.b.x - it.a.x) * (q.y - it.a.y) - (it.b.y - it.a.y) * (q.x - it.a.x) > 0;
+      const hw = left ? e.prof.hwL : e.prof.hwR;
+      if (d < hw - 0.3 && (!best || hw - d > best.depth)) best = { c, d, left, hw, depth: hw - d, t: norm(it.b.x - it.a.x, it.b.y - it.a.y) };
+    }
+    return best;
+  };
+  // null: no room beside the road (a median between two carriageways drawn too wide).
+  const toCurb = (q, gap = 0.6) => {
+    for (let i = 0; i < 3; i++) {
+      const hit = carriageway(q);
+      if (!hit) { if (i) counts.movedToCurb = (counts.movedToCurb ?? 0) + 1; return q; }
+      const s = hit.left ? 1 : -1, nx = -hit.t.y * s, ny = hit.t.x * s;
+      q = { ...q, x: hit.c.x + nx * (hit.hw + gap), y: hit.c.y + ny * (hit.hw + gap) };
+    }
+    counts.droppedOnRoad = (counts.droppedOnRoad ?? 0) + 1;
+    return null;
+  };
+  net.toCurb = toCurb;          // for mapped traffic signs (signs.js runs after this)
+  const offRoads = line => {
+    const D = densifyLine(line, 1), inside = D.map(q => !!carriageway(q));
+    if (!inside.some(Boolean)) return [line];
+    const runs = [];
+    let cur = [];
+    D.forEach((q, i) => { if (inside[i]) { if (cur.length >= 2) runs.push(cur); cur = []; } else cur.push(q); });
+    if (cur.length >= 2) runs.push(cur);
+    counts.barriersClipped = (counts.barriersClipped ?? 0) + 1;
+    return runs;
+  };
   const bGrid = new Map();
   const bKey = (i, j) => i * 100003 + j;
   // Buildings and their roof stairs.
@@ -250,6 +288,7 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
   // ---------- trees ----------
   const treesOut = [];
   const addTree = (x, y, H, R, conifer, f, shrub = false) => {
+    if (!shrub) { const q = toCurb({ x, y }, 0.9); if (!q) return; ({ x, y } = q); }
     if (Math.abs(x) > half || Math.abs(y) > half) return;
     treesOut.push({ x, y, H, R, conifer, f, shrub });
   };
@@ -324,7 +363,7 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
       const f = feat({ kind: 'barrier', cls: w.tags.barrier, wayIds: [w.id], tags: w.tags, height: Hh });
       const all = w.nodes.map(P);
       if (all.some(q => !q)) continue;
-      for (const piece of clipLine(all, half)) {
+      for (const piece of clipLine(all, half).flatMap(offRoads)) {
         const pts = densifyLine(piece, flat ? 1e9 : 4).map(q => ({ ...q, h: ground(q.x, q.y) }));
         if (pts.length < 2) continue;
         extrude(ms.get(def.group, def.mat), pts, W, (def.h0 ?? 0), Hh, f);
@@ -360,14 +399,16 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
         const side = lh ? 1 : -1;
         const hw = side > 0 ? e.prof.hwL : e.prof.hwR;
         p = { x: p.x + nx * side * (hw + 0.6), y: p.y + ny * side * (hw + 0.6) };
-      }
+      } else p = toCurb(p);
+      if (!p) continue;
       const h = surface(p.x, p.y);
       const yaw = near ? Math.atan2(near.t.y, near.t.x) : hash(id) * Math.PI;
       // Facing the road: unit vector from the object toward the nearest way.
       const toWay = near && near.d > 0.01 ? norm(near.c.x - p.x, near.c.y - p.y) : { x: Math.cos(yaw + Math.PI / 2), y: Math.sin(yaw + Math.PI / 2) };
       const f = feat({ kind: 'furniture', cls: kind, nodeId: id, tags: t });
       const r = furniture(ms, kind, p, h, yaw, toWay, t, f, o, counts, out.seats, id);
-      if (r > 0) out.points.push(p.x, p.y, r);
+      if (r?.pts) out.lines.push(r);            // a row (bicycle parking)
+      else if (r > 0) out.points.push(p.x, p.y, r);
       if (kind === 'street_lamp') out.lamps.push(p.x + toWay.x * 1.3, p.y + toWay.y * 1.3, h, parseLength(t.height) ?? 6);
       counts.furniture++;
     }
@@ -412,7 +453,7 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
             if (!wide && sides.length === 2 && (k % 2 === 0) !== (sd > 0)) continue;
             const c = at(sl + (wide && sd < 0 ? step / 2 : 0), sd * (hw + 0.7));
             if (Math.abs(c.x) > half - 2 || Math.abs(c.y) > half - 2) continue;
-            if (near(G20, c, wide ? 16 : 13) || near(keep, c, 5) || near(objs, c, 0.8, m => m.r) || inBuilding(c, 0.8)) continue;
+            if (near(G20, c, wide ? 16 : 13) || near(keep, c, 5) || near(objs, c, 0.8, m => m.r) || inBuilding(c, 0.8) || carriageway(c)) continue;
             const toWay = { x: sd * c.ty, y: -sd * c.tx };     // back toward the carriageway
             const h = surface(c.x, c.y);
             const f = feat({ kind: 'furniture', cls: 'street_lamp', inferred: true, wayIds: e.wayIds });
@@ -761,7 +802,9 @@ function furniture(ms, kind, p, h, yaw, toWay, t, f, o = {}, counts = {}, seats 
           counts.parkedBikes = (counts.parkedBikes ?? 0) + 1;
         }
       }
-      return 0.5 + k * 0.4;
+      // Collision: a capsule along the row, as deep as a parked bicycle is long.
+      const e = (k - 1) * 0.4;
+      return { pts: Float32Array.of(p.x - ux * e, p.y - uy * e, p.x + ux * e, p.y + uy * e), w: 1.8 };
     }
     default: return 0;
   }

@@ -85,6 +85,8 @@ export function emitSigns(ms, net, o, feat, surface, counts, style) {
 
   // Post plus double-sided plate facing F (unit vector, toward the traffic that reads it).
   const sign = (type, value, x, y, F, f, slot = 0) => {
+    // Off any carriageway (a roadside next to a parallel road, or mapped loosely).
+    if (net.toCurb) { const q = net.toCurb({ x, y }, 0.5); if (!q) return false; ({ x, y } = q); }
     if (Math.abs(x) > half - 0.3 || Math.abs(y) > half - 0.3) return false;
     const P = PLATE[type];
     const base = surface(x, y);

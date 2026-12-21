@@ -654,6 +654,33 @@ function trafficChecks(c, out) {
   console.log(`jump: a running walker ends at x = ${JSON.stringify(r)} (fence at 5, car across x 9.1..10.9, city wall at 5)`);
 }
 
+// Driving past objects: a car keeps its speed past posts 0.3 m beside its body, stops at a
+// post in its path, glances along a wall it meets at 10° instead of stopping, rolls over a
+// kerb-high barrier and is stopped by a fence.
+{
+  const sq = (h, x0, y0, s) => ({ positions: new Float32Array([x0, h, -y0, x0 + s, h, -y0, x0 + s, h, -(y0 + s), x0, h, -(y0 + s)]), indices: new Uint32Array([0, 1, 2, 0, 2, 3]) });
+  const ground = { group: 'ground', ...sq(0, -80, -80, 160) };
+  const drive = (points, lines, yaw = 0, secs = 4) => {
+    const W = new WorldGrid([ground], 80, { points: Float32Array.from(points), lines });
+    const pl = new Player(W, -30, 0, yaw);
+    pl.enter({ type: 'car', x: -30, y: 0, h: 0, yaw, L: 4.4, W: 1.8, H: 1.5, v: 14 });
+    let v = 0;
+    for (let t = 0; t < secs; t += 1 / 60) { pl.update(1 / 60, { up: true }, []); v = pl.speed; }
+    return { x: +pl.x.toFixed(1), y: +pl.y.toFixed(1), v: +v.toFixed(1) };
+  };
+  const posts = []; for (let x = -20; x <= 40; x += 6) posts.push(x, 1.2 + 0.08, 0.08, x, -1.2 - 0.08, 0.08);   // 0.3 m clear each side
+  const r = {
+    lane: drive(posts, []),
+    post: drive([0, 0, 0.2], []),
+    wall: drive([], [{ pts: Float32Array.of(-20, 4, 60, 4), w: 0.4 }], 10 * Math.PI / 180),
+    kerb: drive([], [{ pts: Float32Array.of(0, -20, 0, 20), w: 0.3, h: 0.15 }]),
+    fence: drive([], [{ pts: Float32Array.of(0, -20, 0, 20), w: 0.3, h: 1.4 }]),
+  };
+  check(r.lane.x > 40 && Math.abs(r.lane.y) < 0.2 && r.lane.v > 15 && r.post.x < -2 && r.wall.x > 10 && r.wall.y < 3.2 && r.wall.v > 8
+    && r.kerb.x > 40 && r.fence.x < -2, `driving past objects ${JSON.stringify(r)}`);
+  console.log(`car vs objects: between posts ${r.lane.v} m/s at x ${r.lane.x}; post ahead stops at x ${r.post.x}; along a wall at 10° x ${r.wall.x} at ${r.wall.v} m/s; kerb x ${r.kerb.x}; fence x ${r.fence.x}`);
+}
+
 // Weather cycle: states change every 1-3 minutes and the weather eases toward each; snow in
 // winter, none in summer, and at Christmas winter weather only (never rain).
 {

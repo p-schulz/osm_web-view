@@ -15,7 +15,7 @@ No build step; three.js and earcut are vendored.
 - Parking, bus and cycle lanes, footways, pedestrian areas, traffic islands
 - Railways, trams in the street, bridges with decks and piers
 - Buildings with five roof shapes, building parts, rooftop equipment, neon shop signs and roof stairs
-- Terrain from AWS Terrain Tiles, coastlines and sea
+- Terrain from AWS Terrain Tiles (optional), coastlines and sea
 - Land use, land cover, trees, barriers, street furniture, traffic signs
 - Districts and paved built-up ground
 - Procedural props, ground decals, parked cars and bicycles
@@ -37,10 +37,11 @@ No build step; three.js and earcut are vendored.
 
 **Free roam**
 - Walk, jump, climb roof stairs, take over and drive any vehicle; a car waits next to you at the start
+- Cars glance off walls and squeeze past posts, trees and bollards
 - Mouse aim on desktop, touch controls on phones
 - Top-down camera, minimap, district names
 - Phone-booth jobs
-- Classic mode: heat, police, weapons and a tank
+- Classic mode: heat, police, weapons and a tank (a banner and an arrow show where it stands)
 - Optional blood and splatter: pedestrians can be run over, and the tyres leave red tracks
 
 <table>
@@ -98,7 +99,7 @@ start screen.
 | N, , / . | time of day |
 | G | weather (clear, fog, rain, snow, blizzard, changing) |
 | R | retro style |
-| M, P, H | map, pause traffic, help |
+| M, P, H | map, pause traffic, help (fades after 15 s) |
 | Y | traffic radius (150, 250, 400, 600 m, whole map) |
 | L | controls: mouse aim / turn and walk |
 | B | glow and colour grade |

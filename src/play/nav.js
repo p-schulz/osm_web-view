@@ -21,7 +21,7 @@ export class NavGrid {
         if (k < 0 || world.footOnly?.[k]) continue;
         const h = world.top[k];
         const g = Math.min(h, world.low[k]);
-        if (Number.isNaN(h) || world.block[k] > g + 0.6 || world.barTop[k] > g || (world.ovTop[k] > g + 0.6 && world.ovLow[k] < g + 2.2)) continue;
+        if (Number.isNaN(h) || world.block[k] > g + 0.6 || world.objTop[k] > g || (world.ovTop[k] > g + 0.6 && world.ovLow[k] < g + 2.2)) continue;
         free++;
         if (world.paved[k]) paved++;
       }

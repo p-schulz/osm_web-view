@@ -9,6 +9,8 @@ import { VEHICLE_TYPES } from '../traffic/sim.js';
 // Hit points: a car takes about four crashes at 50 km/h, ten at 30 km/h, or a dozen pistol
 // rounds before it burns.
 const HP = { car: 260, van: 320, bus: 520, truck: 520, tank: 2500 };
+const TANK_HINT = 45;   // seconds the arrow points to the tank after classic mode starts
+const COMPASS = ['east', 'north-east', 'north', 'north-west', 'west', 'south-west', 'south', 'south-east'];
 const POLICE_HP = 340;
 export const maxHp = v => (v.police ? POLICE_HP : HP[v.type] ?? HP.car);
 const WITNESS = 45;      // police within this distance see a crime
@@ -42,6 +44,7 @@ export class Classic {
     this.t = 0;
     this.down = null;
     this.tank = null;
+    this.tankHint = 0;
     this.nextId = 1;
     this.stats = { shots: 0, shells: 0, knockdowns: 0, wrecks: 0, arrests: 0, knockouts: 0, unitsSpawned: 0 };
   }
@@ -55,8 +58,19 @@ export class Classic {
     if (on) {
       if (!this.tank) this.placeTank();
       const gun = this.game.touch ? 'a pistol on Fire' : 'a pistol on Q';
-      this.ctx.flash(this.tank ? `Classic mode: heat and police, ${gun}. Word is an army tank stands unguarded nearby.` : `Classic mode: heat and police, ${gun}.`);
+      this.ctx.flash(`Classic mode: heat and police, ${gun}.`);
+      // Where the tank is: a banner with the direction and distance, and the edge arrow (and a
+      // blinking minimap pin) toward it for the first TANK_HINT seconds or until you are close.
+      if (this.tank) {
+        this.tankHint = TANK_HINT;
+        const t = this.tank, dx = t.x - p.x, dy = t.y - p.y, d = Math.hypot(dx, dy);
+        const dir = COMPASS[((Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) % 8) + 8) % 8];
+        const area = { military: 'on the army grounds', industrial: 'on industrial land', lot: 'in a car park', open: 'in the open' }[t.where] ?? '';
+        const place = this.ctx.placeName?.(t.x, t.y);
+        this.ctx.banner?.('Army tank', `Unguarded, ${Math.round(d / 10) * 10} m ${dir}${area ? ', ' + area : ''}${place ? ' in ' + place : ''}. Follow the green arrow.`);
+      }
     } else {
+      this.tankHint = 0;
       this.clearPolice();
       this.heat = 0;
       this.health = 100;
@@ -432,6 +446,8 @@ export class Classic {
       }
     }
   }
+  // The tank as an arrow target while the hint lasts.
+  hintTarget() { return this.tankHint > 0 && this.tank ? { x: this.tank.x, y: this.tank.y, h: this.tank.h, color: 0x9bb06a } : null; }
   removeParked(v) { const i = this.game.parked.indexOf(v); if (i >= 0) this.game.parked.splice(i, 1); }
   // Entering a vehicle: carjacking in front of the police, the tank.
   entered(v, fromTraffic) {
@@ -476,6 +492,10 @@ export class Classic {
     this.t += dt;
     this.cool = Math.max(0, this.cool - dt);
     const g = this.game, p = g.player;
+    if (this.tankHint > 0) {
+      this.tankHint -= dt;
+      if (!this.on || !this.tank || (p.mode === 'car' && p.car === this.tank) || Math.hypot(this.tank.x - p.x, this.tank.y - p.y) < 20) this.tankHint = 0;
+    }
     // Falling and fading knocked-down pedestrians.
     for (let i = this.downed.length - 1; i >= 0; i--) {
       const q = this.downed[i];

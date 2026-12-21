@@ -9,6 +9,36 @@
 const WALKABLE = new Set(['road', 'junction', 'parking', 'sidewalk', 'path', 'cycleway', 'bus_lane',
   'pedestrian_area', 'island', 'ground', 'crossing', 'landcover', 'parking_lot', 'landuse', 'landuse_paved']);
 const SOLID = 1e6;   // block height of obstacles that stop everything (trunks, posts, walls)
+const OB = 4;            // bucket size of the exact obstacle hash (m)
+const POST_TOP = 6;      // posts and trunks stop what is less than this above their ground
+const CAR_CLEAR = 0.3;   // vehicles roll over barriers lower than this (kerbs)
+
+// Parameter of the point on segment a-b nearest (px, py), 0..1.
+function segT(ax, ay, bx, by, px, py) {
+  const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+  return L2 > 1e-12 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L2)) : 0;
+}
+function segDist(ax, ay, bx, by, px, py) {
+  const t = segT(ax, ay, bx, by, px, py);
+  return Math.hypot(ax + (bx - ax) * t - px, ay + (by - ay) * t - py);
+}
+// Distance from segment a-b to the rectangle [-l, l] × [-w, w] (0 when they touch).
+export function segBoxDist(ax, ay, bx, by, l, w) {
+  // Liang-Barsky clip: does the segment enter the rectangle?
+  let t0 = 0, t1 = 1;
+  const dx = bx - ax, dy = by - ay;
+  const clip = (p, q) => {
+    if (Math.abs(p) < 1e-12) return q >= 0;
+    const r = q / p;
+    if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; }
+    return true;
+  };
+  if (clip(-dx, ax + l) && clip(dx, l - ax) && clip(-dy, ay + w) && clip(dy, w - ay)) return 0;
+  const toBox = (x, y) => Math.hypot(Math.max(Math.abs(x) - l, 0), Math.max(Math.abs(y) - w, 0));
+  let d = Math.min(toBox(ax, ay), toBox(bx, by));
+  for (const [qx, qy] of [[l, w], [l, -w], [-l, w], [-l, -w]]) d = Math.min(d, segDist(ax, ay, bx, by, qx, qy));
+  return d;
+}
 
 export class WorldGrid {
   constructor(meshes, half, objects = null, features = null) {
@@ -22,7 +52,10 @@ export class WorldGrid {
     this.block = new Float32Array(N).fill(-Infinity);
     this.ovLow = new Float32Array(N).fill(Infinity);
     this.ovTop = new Float32Array(N).fill(-Infinity);
-    this.barTop = new Float32Array(N).fill(-Infinity);   // fences, walls, hedges: top (a jump clears them)
+    // Objects rasterised coarsely (posts SOLID, barriers their top), for the police navigation
+    // grid only; collisions use the exact shapes in this.obs (see addObjects).
+    this.objTop = new Float32Array(N).fill(-Infinity);
+    this.obs = new Map(); this.obsStamp = 0;
     this.pass = new Uint8Array(N);      // under a passage way (tunnel=building_passage, covered=yes)
     this.water = new Float32Array(N).fill(NaN);
     this.paved = new Uint8Array(N);
@@ -48,10 +81,17 @@ export class WorldGrid {
     if (objects) this.addObjects(objects);
   }
 
-  // Trunks, posts and furniture (circles) and barriers (thick polylines) block their cells.
-  // Barriers with a height (fences, walls, hedges) block up to their top: walking never gets
-  // past them, a jump does.
+  // Trunks, posts and furniture (circles) and barriers (thick polylines). Collisions use their
+  // exact shapes, kept in a hash of OB-metre buckets; the coarse raster (objTop) only feeds the
+  // police navigation grid. Barriers with a height (fences, walls, hedges) block up to their
+  // top: walking never gets past them, a jump does; posts and trunks stop everything up to
+  // POST_TOP above their ground.
   addObjects({ points, lines }) {
+    for (let i = 0; i < points.length; i += 3) this.addShape(points[i], points[i + 1], points[i], points[i + 1], points[i + 2], null);
+    for (const l of lines) {
+      const P = l.pts;
+      for (let i = 0; i + 3 < P.length; i += 2) this.addShape(P[i], P[i + 1], P[i + 2], P[i + 3], l.w / 2, l.h ?? null);
+    }
     const c = this.cell;
     const mark = (x, y, r, h = null) => {
       const R = Math.max(r, c * 0.45);
@@ -60,8 +100,7 @@ export class WorldGrid {
         const k = this.idx(xx, yy);
         if (k < 0 || this.footOnly[k]) continue;                  // roof stairs stay passable
         const g = Number.isNaN(this.low[k]) ? this.top[k] : this.low[k];
-        if (h == null || Number.isNaN(g)) this.block[k] = SOLID;
-        else this.barTop[k] = Math.max(this.barTop[k], g + h);
+        this.objTop[k] = h == null || Number.isNaN(g) ? SOLID : Math.max(this.objTop[k], g + h);
       }
     };
     for (let i = 0; i < points.length; i += 3) mark(points[i], points[i + 1], points[i + 2]);
@@ -194,19 +233,90 @@ export class WorldGrid {
     return w > 0 ? s / w : h0;
   }
 
+  // A segment (a circle when a = b) of radius r; h: its top above the ground (null: a post).
+  addShape(ax, ay, bx, by, r, h) {
+    const sh = { ax, ay, bx, by, r, h, q: 0 };
+    const i0 = Math.floor((Math.min(ax, bx) - r) / OB), i1 = Math.floor((Math.max(ax, bx) + r) / OB);
+    const j0 = Math.floor((Math.min(ay, by) - r) / OB), j1 = Math.floor((Math.max(ay, by) + r) / OB);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const key = i * 65536 + j;
+      let b = this.obs.get(key);
+      if (!b) this.obs.set(key, b = []);
+      b.push(sh);
+    }
+  }
+  // Shapes whose buckets meet the box [x0, x1] × [y0, y1], each once per call.
+  *shapesIn(x0, y0, x1, y1) {
+    const stamp = ++this.obsStamp;
+    for (let i = Math.floor(x0 / OB); i <= Math.floor(x1 / OB); i++) for (let j = Math.floor(y0 / OB); j <= Math.floor(y1 / OB); j++) {
+      const b = this.obs.get(i * 65536 + j);
+      if (b) for (const sh of b) if (sh.q !== stamp) { sh.q = stamp; yield sh; }
+    }
+  }
+  // Ground at (x, y): the lower layer (objects stand on the ground, not on bridges).
+  ground(x, y) {
+    const k = this.idx(x, y);
+    if (k < 0) return NaN;
+    return Number.isNaN(this.low[k]) ? this.top[k] : this.low[k];
+  }
+  // Does a shape stop something at height h touching it at (x, y)? Posts stop everything up to
+  // POST_TOP above their ground, barriers up to their top (`clear`: what may pass above it).
+  stops(sh, x, y, h, clear) {
+    const g = this.ground(x, y);
+    if (Number.isNaN(g)) return true;
+    return sh.h == null ? h < g + POST_TOP : g + sh.h > h + clear;
+  }
+  // An object within rad of the point (x, y) that stops something at height h.
+  objectAt(x, y, h, rad, clear = 0.02) {
+    const k = this.idx(x, y);
+    if (k >= 0 && this.footOnly[k]) return false;                 // roof stairs stay passable
+    for (const sh of this.shapesIn(x - rad, y - rad, x + rad, y + rad)) {
+      if (segDist(sh.ax, sh.ay, sh.bx, sh.by, x, y) < sh.r + rad && this.stops(sh, x, y, h, clear)) return true;
+    }
+    return false;
+  }
+
   // Inside a building or against a wall (the obstacle is clearly above the feet; parapets
-  // of 0.7 m can be stepped over).
+  // of 0.7 m can be stepped over), or within rad of an object.
   // head: the height the body reaches above h (overhead things lower than that block);
   // step: what can be stepped over on foot (in the air the feet must clear the edge).
-  blocked(x, y, h, head = 1.9, step = 0.8) {
+  blocked(x, y, h, head = 1.9, step = 0.8, rad = 0.25) {
+    return this.cellBlocked(x, y, h, head, step) || this.objectAt(x, y, h, rad);
+  }
+  cellBlocked(x, y, h, head = 1.9, step = 0.8) {
     if (Math.abs(x) > this.half - 0.5 || Math.abs(y) > this.half - 0.5) return true;
     const k = this.idx(x, y);
-    return k >= 0 && (this.block[k] > h + step || this.barTop[k] > h + 0.02 || (this.ovTop[k] > h + step && this.ovLow[k] < h + head));
+    return k >= 0 && (this.block[k] > h + step || (this.ovTop[k] > h + step && this.ovLow[k] < h + head));
   }
-  // For vehicles (H: their height): also stairs above the wheels.
-  blockedCar(x, y, h, H = 2.0) {
-    if (this.blocked(x, y, h, H + 0.2)) return true;
+  // For vehicles (H: their height) at one point: also stairs above the wheels; objects within rad.
+  blockedCar(x, y, h, H = 2.0, rad = 0.1) {
+    return this.cellBlockedCar(x, y, h, H) || this.objectAt(x, y, h, rad, CAR_CLEAR);
+  }
+  cellBlockedCar(x, y, h, H = 2.0) {
+    if (this.cellBlocked(x, y, h, H + 0.2)) return true;
     const k = this.idx(x, y);
     return k >= 0 && this.footOnly[k] === 1 && this.top[k] > h + 0.4;
+  }
+  // A vehicle body {x, y, yaw, L, W} at height h: buildings, stairs and water along its outline
+  // (every metre or less), objects against the exact rectangle.
+  carBlocked(x, y, yaw, L, W, h, H = 2.0) {
+    const cx = Math.cos(yaw), cy = Math.sin(yaw), l = L / 2, w = W / 2;
+    const nl = Math.max(2, Math.ceil(L / 0.9)), nw = Math.max(2, Math.ceil(W / 0.9));
+    const at = (a, b) => this.cellBlockedCar(x + a * cx - b * cy, y + a * cy + b * cx, h, H);
+    for (let i = 0; i <= nl; i++) { const a = -l + (L * i) / nl; if (at(a, w) || at(a, -w)) return true; }
+    for (let i = 1; i < nw; i++) { const b = -w + (W * i) / nw; if (at(l, b) || at(-l, b)) return true; }
+    const R = Math.hypot(l, w);
+    for (const sh of this.shapesIn(x - R, y - R, x + R, y + R)) {
+      // The shape in the body's frame, then its distance to the rectangle.
+      const ax = (sh.ax - x) * cx + (sh.ay - y) * cy, ay = -(sh.ax - x) * cy + (sh.ay - y) * cx;
+      const bx = (sh.bx - x) * cx + (sh.by - y) * cy, by = -(sh.bx - x) * cy + (sh.by - y) * cx;
+      if (segBoxDist(ax, ay, bx, by, l, w) >= sh.r) continue;
+      // Where it touches: the point of the shape nearest the body's centre.
+      const t = segT(sh.ax, sh.ay, sh.bx, sh.by, x, y), px = sh.ax + (sh.bx - sh.ax) * t, py = sh.ay + (sh.by - sh.ay) * t;
+      const k = this.idx(px, py);
+      if (k >= 0 && this.footOnly[k]) continue;
+      if (this.stops(sh, px, py, h, CAR_CLEAR)) return true;
+    }
+    return false;
   }
 }

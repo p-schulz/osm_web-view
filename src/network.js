@@ -345,6 +345,14 @@ export function buildNetwork(osm, opts, terrain = null) {
   };
 
   const buildings = [], footprints = [];
+  // Underground structures (station levels, garages, elevator shafts below the street) are
+  // not drawn: they would stand on the ground above them, often across a road.
+  const underground = t => {
+    if (t.location === 'underground' || t.location === 'underwater' || t.tunnel === 'yes' || t.tunnel === 'culvert') return true;
+    const lv = (t.level ?? '').split(/[;,]/).map(Number).filter(Number.isFinite);
+    if (lv.length && Math.max(...lv) < 0) return true;
+    return Number(t.layer) < 0 && t.location !== 'surface' && t.height == null && t['building:levels'] == null;
+  };
   for (const b of osm.buildings ?? []) {
     const p = proj.forward(b.lat, b.lon);
     if (Math.abs(p.x) < half + 100 && Math.abs(p.y) < half + 100) buildings.push(p);
@@ -361,7 +369,7 @@ export function buildNetwork(osm, opts, terrain = null) {
       const c = { x: x / nodes.length, y: y / nodes.length };
       if (t.building) buildings.push(c);
       const closed = nodes.length >= 4 && nodes[0] === nodes[nodes.length - 1];
-      if (closed && Math.abs(c.x) <= half && Math.abs(c.y) <= half) {
+      if (closed && Math.abs(c.x) <= half && Math.abs(c.y) <= half && !underground(t)) {
         footprints.push({ outer: nodes.slice(0, -1).map(P).map(q => ({ x: q.x, y: q.y })), holes: [], tags: t, osm: { type: 'way', id: w.id }, part: !t.building });
       }
       continue;
@@ -429,7 +437,7 @@ export function buildNetwork(osm, opts, terrain = null) {
     for (const o of outers) {
       const c = o.reduce((a, q) => ({ x: a.x + q.x / o.length, y: a.y + q.y / o.length }), { x: 0, y: 0 });
       buildings.push(c);
-      if (Math.abs(c.x) > half || Math.abs(c.y) > half) continue;
+      if (Math.abs(c.x) > half || Math.abs(c.y) > half || underground(r.tags)) continue;
       footprints.push({ outer: o, holes: inners.filter(h => pointInRing(h[0], o)), tags: r.tags, osm: { type: 'relation', id: r.id }, part: false });
     }
   };

@@ -145,6 +145,7 @@ export class Player {
     const steerIn = keys.steer ?? ((keys.left ? 1 : 0) - (keys.right ? 1 : 0));     // touch: analog -1..1
     const want = steerIn * S.steer / (1 + Math.abs(fwd) / 14);
     this.steer += Math.sign(want - this.steer) * Math.min(Math.abs(want - this.steer), 3.2 * dt);
+    const yaw0 = this.yaw;
     const yawRate = S.skid ? steerIn * S.skid * (fwd < -0.5 || (keys.down && !keys.up && fwd < 0.5) ? -1 : 1)
       : (fwd * Math.tan(this.steer)) / S.wheelbase * (keys.brake ? 1.5 : 1);
     this.yaw += yawRate * dt;
@@ -154,19 +155,46 @@ export class Player {
     this.vx = fwd * nx - lat * ny;
     this.vy = fwd * ny + lat * nx;
     let x = this.x + this.vx * dt, y = this.y + this.vy * dt;
-    // Buildings: test corners and edge midpoints of the body.
-    const hit = (px, py, yaw) => {
-      const cx = Math.cos(yaw), cy = Math.sin(yaw), l = c.L / 2, w = c.W / 2;
-      for (const [a, b] of [[l, w], [l, -w], [-l, w], [-l, -w], [l, 0], [-l, 0], [0, w], [0, -w]]) {
-        if (this.world.blockedCar(px + a * cx - b * cy, py + a * cy + b * cx, this.h, c.H ?? 2)) return true;
+    // Buildings, water and stairs along the outline; posts, trunks and barriers against the
+    // exact body (see WorldGrid.carBlocked).
+    const hit = (px, py, yaw) => this.world.carBlocked(px, py, yaw, c.L, c.W, this.h, c.H ?? 2);
+    // Already wedged (spawned or shoved into something): let it drive out.
+    const stuck = hit(this.x, this.y, yaw0);
+    // Turning into something: keep the old heading.
+    if (!stuck && this.yaw !== yaw0 && hit(this.x, this.y, this.yaw)) {
+      this.yaw = yaw0;
+      const ux = Math.cos(yaw0), uy = Math.sin(yaw0);
+      fwd = this.vx * ux + this.vy * uy; lat = -this.vx * uy + this.vy * ux;
+      this.vx = fwd * ux - lat * uy; this.vy = fwd * uy + lat * ux;
+      x = this.x + this.vx * dt; y = this.y + this.vy * dt;
+    }
+    if (!stuck && hit(x, y, this.yaw)) {
+      // Glance off at a shallow angle: the same move shifted a little sideways (up to about
+      // 35° off the path), turning slightly away; head-on, slide along an axis or stop.
+      const m = Math.hypot(x - this.x, y - this.y), sx = -Math.sin(this.yaw), sy = Math.cos(this.yaw);
+      let glance = null;
+      for (const k of [0.18, -0.18, 0.35, -0.35, 0.7, -0.7]) {
+        const d = Math.sign(k) * Math.max(0.03, Math.abs(k) * m);
+        if (!hit(x + sx * d, y + sy * d, this.yaw)) { glance = d; break; }
       }
-      return false;
-    };
-    if (hit(x, y, this.yaw)) {
-      if (Math.abs(fwd) > 3) this.impacts.push({ ref: null, speed: Math.abs(fwd) });
-      if (!hit(x, this.y, this.yaw)) { y = this.y; this.vy *= -0.2; }
-      else if (!hit(this.x, y, this.yaw)) { x = this.x; this.vx *= -0.2; }
-      else { x = this.x; y = this.y; this.vx *= -0.25; this.vy *= -0.25; }
+      if (glance != null) {
+        const ang = Math.atan2(Math.abs(glance), Math.max(m, 1e-3)), sp = Math.hypot(this.vx, this.vy), into = sp * Math.sin(ang);
+        if (into > 3) this.impacts.push({ ref: null, speed: into });
+        x += sx * glance; y += sy * glance;
+        const k = 1 - 0.7 * Math.sin(ang);
+        this.vx *= k; this.vy *= k;
+        const turn = Math.sign(glance) * Math.min(ang * 0.25, 0.04);
+        if (!hit(x, y, this.yaw + turn)) {
+          this.yaw += turn;
+          const cs = Math.cos(turn), sn = Math.sin(turn), vx = this.vx;
+          this.vx = vx * cs - this.vy * sn; this.vy = vx * sn + this.vy * cs;
+        }
+      } else {
+        if (Math.abs(fwd) > 3) this.impacts.push({ ref: null, speed: Math.abs(fwd) });
+        if (!hit(x, this.y, this.yaw)) { y = this.y; this.vy *= -0.2; }
+        else if (!hit(this.x, y, this.yaw)) { x = this.x; this.vx *= -0.2; }
+        else { x = this.x; y = this.y; this.vx *= -0.25; this.vy *= -0.25; }
+      }
       this.bump = 0;
     }
     // Vehicles: separate and bounce.
@@ -191,9 +219,10 @@ export class Player {
     }
     this.x = x; this.y = y;
     // Height and pitch from the axles.
+    const ax = Math.cos(this.yaw), ay = Math.sin(this.yaw);
     const ref = this.h;
-    const hf = this.surface(x + nx * S.wheelbase / 2, y + ny * S.wheelbase / 2, ref, 1.5);
-    const hr = this.surface(x - nx * S.wheelbase / 2, y - ny * S.wheelbase / 2, ref, 1.5);
+    const hf = this.surface(x + ax * S.wheelbase / 2, y + ay * S.wheelbase / 2, ref, 1.5);
+    const hr = this.surface(x - ax * S.wheelbase / 2, y - ay * S.wheelbase / 2, ref, 1.5);
     this.h = (hf + hr) / 2;
     const pitch = Math.atan2(hf - hr, S.wheelbase);
     c.px = c.x = x; c.py = c.y = y; c.ph = c.h = this.h;
