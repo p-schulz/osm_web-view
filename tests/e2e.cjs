@@ -2,7 +2,7 @@
 // Requires Playwright (npm i -D playwright) and a static server on BASE (npm run serve).
 // Usage: node tests/e2e.cjs [screenshot-dir]
 
-const { chromium } = require('playwright');
+const { chromium, devices } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
@@ -334,6 +334,46 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   const autoRan = await auto.waitForFunction(() => window.__game?.running, null, { timeout: 60000 }).then(() => true).catch(() => false);
   ok(autoRan && await auto.evaluate(() => window.__game.half === 200), 'play.html#play starts the default map');
   await auto.close();
+  // Touch controls on a phone: the stick points where to walk (north-up camera), Use enters
+  // a car, Fire shoots in classic mode; shadows start off.
+  {
+    const phone = await browser.newContext({ ...devices['Pixel 7'] });
+    const ph = await phone.newPage();
+    ph.on('pageerror', e => errors.push('phone: ' + e.message));
+    await ph.route(/osm-files\/map\.osm$/, route => route.fulfill({ contentType: 'application/xml', body: oakland }));
+    await ph.route(/elevation-tiles-prod/, route => {
+      const [z, x, y] = route.request().url().match(/(\d+)\/(\d+)\/(\d+)\.png$/).slice(1).map(Number);
+      route.fulfill({ contentType: 'image/png', body: terrariumTile(z, x, y) });
+    });
+    await ph.goto(BASE + 'play.html');
+    await ph.waitForSelector('#defaultMap:not([hidden])', { timeout: 10000 });
+    const pre = await ph.evaluate(() => ({ touch: document.body.classList.contains('touch'), shadows: document.querySelector('#startShadows').checked }));
+    await ph.tap('#btn-default');
+    await ph.waitForFunction(() => window.__game?.running, null, { timeout: 60000 });
+    const cdp = await phone.newCDPSession(ph);
+    const T = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts });
+    const at = async sel => { const bb = await ph.locator(sel).boundingBox(); return { x: bb.x + bb.width / 2, y: bb.y + bb.height / 2, id: 2 }; };
+    const tap = async sel => { await T('touchStart', [await at(sel)]); await ph.waitForTimeout(60); await T('touchEnd', []); };
+    const pos = () => ph.evaluate(() => { const q = window.__game.player; return { x: q.x, y: q.y, yaw: q.yaw, mode: q.mode }; });
+    const a = await pos();
+    await T('touchStart', [{ x: 110, y: 640, id: 1 }]);
+    for (let i = 1; i <= 4; i++) { await T('touchMove', [{ x: 110, y: 640 - 20 * i, id: 1 }]); await ph.waitForTimeout(16); }
+    await ph.waitForTimeout(1200);
+    await T('touchEnd', []);
+    const b = await pos();
+    await tap('#tFire');
+    await ph.waitForTimeout(300);
+    await ph.evaluate(() => { const g = window.__game, q = g.player, v = g.parked.find(c => c.curb); q.x = v.x - Math.sin(v.yaw) * (v.W / 2 + 0.7); q.y = v.y + Math.cos(v.yaw) * (v.W / 2 + 0.7); q.h = v.h; });
+    await ph.waitForTimeout(250);
+    await tap('#tUse');
+    await ph.waitForTimeout(300);
+    const c = await ph.evaluate(() => ({ mode: window.__game.player.mode, shots: window.__game.classic.stats.shots, use: document.querySelector('#tUse').textContent, fire: !document.querySelector('#tFire').hidden }));
+    ok(pre.touch && !pre.shadows, `phone: touch controls on, shadows off ${JSON.stringify(pre)}`);
+    ok(b.y - a.y > 2 && Math.abs(b.x - a.x) < 1 && Math.abs(b.yaw - Math.PI / 2) < 0.1, `phone: stick up walks north ${JSON.stringify([a, b])}`);
+    ok(c.mode === 'car' && c.shots >= 1 && c.use === 'Exit' && c.fire, `phone: fire and enter a car ${JSON.stringify(c)}`);
+    console.log(`touch: walked ${(b.y - a.y).toFixed(1)} m north by stick, ${c.shots} shot, entered a car with Use`);
+    await phone.close();
+  }
   // Without the file the button stays, and the same box comes live from Overpass.
   const nofile = await browser.newPage();
   await nofile.route(/osm-files\//, route => route.fulfill({ status: 404, body: 'not found' }));

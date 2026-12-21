@@ -96,6 +96,10 @@ start screen.
 | R | retro style |
 | M, P, H | map, pause traffic, help |
 
+On phones and tablets: a stick on the left points where to walk or drive (a full push runs;
+pointing behind a slow vehicle reverses), with Use, Jump / Brake, Fire and turret buttons on
+the right. Shadows start off there.
+
 ## Output
 
 - Metres, origin at the search point, glTF Y-up

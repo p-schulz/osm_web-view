@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>OSM free roam</title>
 <link rel="stylesheet" href="css/play.css">
 <script type="importmap">
@@ -36,6 +36,18 @@
   <b>E</b> enter / leave a vehicle, answer the phone · <b>K</b> classic mode<span id="classicKeys" hidden> · <b>Q</b> fire · <b>Z/X</b> turret</span> · <b>O</b> shadows · <b>T</b> tilt · <b>+/−</b> zoom · <b>N</b> next time of day · <b>,/.</b> hour back / ahead · <b>G</b> weather · <b>R</b> retro style · <b>C</b> colours · <b>V</b> trees · <b>M</b> map · <b>P</b> pause traffic · <b>H</b> hide help
 </div>
 <div id="flash" hidden></div>
+<div id="touch" hidden>
+  <div id="tZone"></div>
+  <div id="tStick" hidden><div id="tKnob"></div></div>
+  <div id="tUtil"><button id="tMap" type="button">Map</button><button id="tZoomOut" type="button" aria-label="Zoom out">−</button><button id="tZoomIn" type="button" aria-label="Zoom in">+</button></div>
+  <div id="tPad">
+    <button id="tTurL" type="button" aria-label="Turret left" hidden>◀</button>
+    <button id="tTurR" type="button" aria-label="Turret right" hidden>▶</button>
+    <button id="tFire" type="button" hidden>Fire</button>
+    <button id="tJump" type="button">Jump</button>
+    <button id="tUse" type="button">Enter</button>
+  </div>
+</div>
 
 <section id="start">
   <h1>Free roam</h1>

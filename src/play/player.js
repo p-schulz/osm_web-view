@@ -77,8 +77,11 @@ export class Player {
   }
 
   walk(dt, keys, others) {
-    const turn = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
-    this.yaw += turn * FOOT.turn * dt;
+    if (keys.face != null) {
+      // Touch stick: turn quickly toward the pointed direction.
+      const e = Math.atan2(Math.sin(keys.face - this.yaw), Math.cos(keys.face - this.yaw));
+      this.yaw += Math.sign(e) * Math.min(Math.abs(e), 10 * dt);
+    } else this.yaw += ((keys.left ? 1 : 0) - (keys.right ? 1 : 0)) * FOOT.turn * dt;
     const target = keys.up ? (keys.run ? FOOT.run : FOOT.walk) : keys.down ? -FOOT.back : 0;
     this.v += Math.sign(target - this.v) * Math.min(Math.abs(target - this.v), (this.air ? 3 : 12) * dt);
     const dx = Math.cos(this.yaw) * this.v * dt, dy = Math.sin(this.yaw) * this.v * dt;
@@ -133,9 +136,10 @@ export class Player {
     if (keys.brake) fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), S.brake * 0.55 * dt);
     if (!keys.up && !keys.down && Math.abs(fwd) < 0.15) fwd = 0;
     // Steering eases off with speed; the handbrake loosens rear grip (drift).
-    const want = ((keys.left ? 1 : 0) - (keys.right ? 1 : 0)) * S.steer / (1 + Math.abs(fwd) / 14);
+    const steerIn = keys.steer ?? ((keys.left ? 1 : 0) - (keys.right ? 1 : 0));     // touch: analog -1..1
+    const want = steerIn * S.steer / (1 + Math.abs(fwd) / 14);
     this.steer += Math.sign(want - this.steer) * Math.min(Math.abs(want - this.steer), 3.2 * dt);
-    const yawRate = S.skid ? ((keys.left ? 1 : 0) - (keys.right ? 1 : 0)) * S.skid * (fwd < -0.5 ? -1 : 1)
+    const yawRate = S.skid ? steerIn * S.skid * (fwd < -0.5 || (keys.down && !keys.up && fwd < 0.5) ? -1 : 1)
       : (fwd * Math.tan(this.steer)) / S.wheelbase * (keys.brake ? 1.5 : 1);
     this.yaw += yawRate * dt;
     lat *= Math.exp(-(keys.brake ? 1.2 : S.grip * (1 - 0.45 * this.wet)) * dt);

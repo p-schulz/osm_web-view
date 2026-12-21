@@ -221,7 +221,7 @@ export class Jobs {
       const p = s.car ? s.car : s;
       return { x: p.x, y: p.y, h: p.h, color: s.color, label: s.label };
     }
-    if (this.state === 'ringing') { const b = this.boothPos; return { x: b.x, y: b.y, h: b.h, color: 0xffb000, label: 'Phone ringing · answer at the booth (E)', booth: true }; }
+    if (this.state === 'ringing') { const b = this.boothPos; return { x: b.x, y: b.y, h: b.h, color: 0xffb000, label: `Phone ringing · answer at the booth (${this.game.touch ? 'Answer' : 'E'})`, booth: true }; }
     return null;
   }
   timeLeft() { return this.state === 'active' && this.job.limit ? this.job.limit - this.job.time : null; }

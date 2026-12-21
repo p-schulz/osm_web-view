@@ -50,7 +50,8 @@ export class Classic {
     this.on = on;
     if (on) {
       if (!this.tank) this.placeTank();
-      this.ctx.flash(this.tank ? 'Classic mode: heat and police, a pistol on Q. Word is an army tank stands unguarded nearby.' : 'Classic mode: heat and police, a pistol on Q.');
+      const gun = this.game.touch ? 'a pistol on Fire' : 'a pistol on Q';
+      this.ctx.flash(this.tank ? `Classic mode: heat and police, ${gun}. Word is an army tank stands unguarded nearby.` : `Classic mode: heat and police, ${gun}.`);
     } else {
       this.clearPolice();
       this.heat = 0;
@@ -427,7 +428,7 @@ export class Classic {
   // Entering a vehicle: carjacking in front of the police, the tank.
   entered(v, fromTraffic) {
     if (!this.on) return;
-    if (v === this.tank) { this.heat = Math.max(this.heat, 3); this.seen = 0; this.ctx.flash('Army property. Heat 3. Q fires the gun, Z / X turn the turret.'); }
+    if (v === this.tank) { this.heat = Math.max(this.heat, 3); this.seen = 0; this.ctx.flash(this.game.touch ? 'Army property. Heat 3. Fire shoots the gun, the arrows turn the turret.' : 'Army property. Heat 3. Q fires the gun, Z / X turn the turret.'); }
     else if (fromTraffic) this.crime('carjack', v.x, v.y);
     else if (v.police) this.crime('police', v.x, v.y);
   }

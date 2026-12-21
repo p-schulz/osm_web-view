@@ -20,6 +20,7 @@ import { NavGrid } from './nav.js';
 import { Effects } from './fx.js';
 import { Jobs } from './jobs.js';
 import { Classic } from './classic.js';
+import { TouchControls } from './touch.js';
 
 const $ = id => document.getElementById(id);
 const viewer = new Viewer($('view'));
@@ -40,7 +41,7 @@ const game = {
   result: null, world: null, sim: null, player: null, parked: [], leftHand: false,
   half: 300, camH: 40, zoom: 1, tilt: false, paused: false, semantic: false, running: false,
   minimap: null, mapScale: 1, last: performance.now(), time: 'day', retro: false, view: null, weatherName: 'clear',
-  money: 0, jobs: null, classic: null, nav: null, fx: null, fading: [], classicStart: false, shadows: true,
+  money: 0, jobs: null, classic: null, nav: null, fx: null, fading: [], classicStart: false, shadows: true, touch: false,
 };
 window.__game = game;   // for automated tests
 window.__viewer = viewer;
@@ -57,6 +58,26 @@ function banner(title, sub = '', kind = '') {
   clearTimeout(bannerTimer2);
   bannerTimer2 = setTimeout(() => (b.hidden = true), Math.max(2600, sub.length * 60));
 }
+
+// ---------- touch ----------
+// On phones and tablets: stick and buttons (see touch.js), shadows off by default and a
+// lower pixel ratio. A touch on a desktop with a touch screen turns them on too.
+const touch = new TouchControls({
+  use: () => useAction(),
+  jump: () => { if (game.player?.mode === 'foot' && !game.classic?.frozen) game.player.jump(); },
+  fire: () => game.classic?.fire(),
+  turret: d => { if (game.classic) game.classic.turret = d; },
+  zoom: f => { game.zoom = Math.min(3, Math.max(0.35, game.zoom * f)); },
+  map: () => { $('minimap').hidden = !$('minimap').hidden; },
+  enabled: () => { game.touch = true; },
+});
+const coarse = matchMedia('(pointer: coarse)').matches;
+if (coarse) {
+  touch.enable();
+  $('startShadows').checked = false;
+  viewer.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+}
+window.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') touch.enable(); }, { capture: true });
 
 // ---------- loading ----------
 async function buildWorld({ raw, hasBuildings, opts, terrain, traffic, view }) {
@@ -123,9 +144,9 @@ function start(result, opts, traffic) {
   game.classic = new Classic({ game, nav: game.nav, fx: game.fx, jobs: game.jobs, flash, banner, lanes: () => game.jobs.lanePoints() });
   buildMinimap();
   $('start').hidden = true;
-  for (const id of ['hud', 'minimap', 'keys', 'clock', 'money']) $(id).hidden = false;
+  for (const id of ['hud', 'minimap', 'keys', 'clock', 'money', 'touch']) $(id).hidden = false;
   game.running = true;
-  flash('The phone at the booth next to you is ringing. Walk up and press E to answer.');
+  flash(`The phone at the booth next to you is ringing. Walk up and ${game.touch ? 'tap Answer' : 'press E to answer'}.`);
   if (game.classicStart) setClassic(true);
 }
 
@@ -299,10 +320,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Space' && !e.repeat && game.player?.mode === 'foot' && !game.classic?.frozen) game.player.jump();
   if (k) { keys[k] = true; e.preventDefault(); return; }
   if (e.repeat) return;
-  if (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Enter') {
-    if (!game.classic?.frozen) { if (game.jobs?.state === 'ringing' && game.jobs.nearBooth()) game.jobs.answer(); else toggleVehicle(); }
-    e.preventDefault();
-  }
+  if (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Enter') { useAction(); e.preventDefault(); }
   else if (e.code === 'KeyQ') game.classic?.fire();
   else if (e.code === 'KeyK') setClassic(!game.classic.on);
   else if (e.code === 'KeyO') setShadows(!game.shadows);
@@ -324,6 +342,11 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+') game.zoom = Math.max(0.35, game.zoom / 1.2);
   else if (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.key === '-') game.zoom = Math.min(3, game.zoom * 1.2);
 });
+// E / the touch Use button: answer a ringing phone next to you, else enter or leave a vehicle.
+function useAction() {
+  if (!game.running || game.classic?.frozen) return;
+  if (game.jobs?.state === 'ringing' && game.jobs.nearBooth()) game.jobs.answer(); else toggleVehicle();
+}
 window.addEventListener('keyup', e => {
   const k = MAP[e.code]; if (k) keys[k] = false;
   if ((e.code === 'KeyZ' || e.code === 'KeyX') && game.classic) game.classic.turret = 0;
@@ -419,7 +442,8 @@ viewer.onTick = () => {
   const others = boxesNear(p.x, p.y, 25, p.car);
   // Substeps keep collisions solid at low frame rates.
   const steps = Math.ceil(dt / 0.02);
-  for (let i = 0; i < steps; i++) p.update(dt / steps, C.frozen ? NO_KEYS : keys, others);
+  const input = touch.on ? touch.input(p, keys, dt) : keys;
+  for (let i = 0; i < steps; i++) p.update(dt / steps, C.frozen ? NO_KEYS : input, others);
   if (sim) {
     sim.external = [p.obstacle(), ...game.parked.filter(v => !v.curb).map(asBox), ...C.police.map(u => asBox(u.car))];
     if (!game.paused) sim.step(dt);
@@ -517,12 +541,15 @@ function updateHud() {
   if (p.mode === 'car') {
     $('mode').textContent = `Driving · ${p.car.police ? 'police car' : p.car.type}`;
     $('speed').innerHTML = `${Math.round(p.speed * 3.6)}<small>km/h</small>`;
-    $('hint').textContent = p.speed > 4 ? '' : 'E to get out';
+    $('hint').textContent = p.speed > 4 || game.touch ? '' : 'E to get out';
+    if (game.touch) touch.sync({ mode: 'car', action: 'Exit', ready: p.speed <= 4, classic: C.on, tank: p.car.type === 'tank' });
   } else {
     $('mode').textContent = 'On foot';
     $('speed').innerHTML = '';
-    const v = nearestVehicle(2.2);
-    $('hint').textContent = J.state === 'ringing' && J.nearBooth() ? 'E to answer the phone' : v ? `E to take over this ${v.police ? 'police car' : v.type}` : '';
+    const v = nearestVehicle(2.2), ring = J.state === 'ringing' && J.nearBooth();
+    const E = game.touch ? 'Tap' : 'E';
+    $('hint').textContent = ring ? `${E} to answer the phone` : v ? `${E} to take over this ${v.police ? 'police car' : v.type}` : '';
+    if (game.touch) touch.sync({ mode: 'foot', action: ring ? 'Answer' : 'Enter', ready: !!(ring || v), classic: C.on, tank: false });
   }
   $('moneyVal').textContent = `$${game.money.toLocaleString('en')}`;
   // Objective and clock.
