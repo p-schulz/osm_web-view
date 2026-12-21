@@ -4,6 +4,8 @@ Procedural 3D cities from OpenStreetMap, in the browser. Search a place and get 
 buildings, rail, vegetation and traffic as exportable meshes, plus a top-down free-roam game.
 No build step; three.js and earcut are vendored.
 
+**Live:** https://p-schulz.github.io/osm_web-view/
+
 ![Monaco with terrain, buildings, traffic and the sea](docs/hero.jpg)
 
 ## Features
@@ -62,6 +64,8 @@ No build step; three.js and earcut are vendored.
 </table>
 
 ## Quick start
+
+Use the live site, or run it locally:
 
 ```sh
 python3 -m http.server 8000    # or: npm run serve
