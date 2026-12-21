@@ -52,9 +52,9 @@ export function lightingAt(sun, weather = {}) {
   const moonI = 0.45 * smooth(-2.5, -9, e);
   if (e > -2.2) { L.dir = sunVector(sun.azimuth, e); L.sunI = sunI * smooth(-2.2, 1, e); L.lightColor = L.sunColor; }
   else { L.dir = MOON.clone(); L.sunI = moonI; L.lightColor = new THREE.Color('#9fb3ea'); }
-  // Weather: rain and fog make it overcast, darker and greyer.
-  const rain = weather.rain ?? 0, fog = weather.fog ?? 0;
-  const oc = Math.min(1, Math.max(rain, fog * 0.75));
+  // Weather: rain, snowfall and fog make it overcast, darker and greyer.
+  const rain = weather.rain ?? 0, fog = weather.fog ?? 0, snow = weather.snow ?? 0;
+  const oc = Math.min(1, Math.max(rain, snow * 0.85, fog * 0.75));
   if (oc > 0) {
     L.sunI *= 1 - 0.82 * oc;
     L.hemiI *= 1 - 0.18 * oc;
@@ -65,6 +65,10 @@ export function lightingAt(sun, weather = {}) {
     for (const c of L.sky) c.lerp(L.fog, Math.min(1, fog * 1.1));
   }
   L.overcast = oc;
+  // Snow on the ground throws light back up: a brighter, cooler ground bounce.
+  const cover = weather.snowCover ?? 0;
+  // At night the snow also throws back the city's light.
+  if (cover > 0) { L.hemiGround.lerp(new THREE.Color('#c9d3de'), 0.65 * cover); L.hemiI *= 1 + cover * (0.2 + 1.5 * L.night); }
   // Darkness for lights: lamps, windows and headlights come on early in heavy weather.
   L.dark = Math.min(1, L.night + (1 - L.night) * 0.45 * oc);
   return L;

@@ -764,8 +764,26 @@ are nearly off, so the shadow direction never jumps.
   rains.
 - After the rain the puddles dry in 2-8 minutes (faster in sun) and the ground around them
   stays damp until they are gone. Lamp and neon pools are brighter on wet ground.
+- **Snow** (*Snow* slider, free roam presets *Snow* and *Blizzard*): soft flakes drift down
+  around the view, the sky turns overcast and visibility drops. Snow settles on whatever faces
+  up, in patches first that close up: in about a minute of heavy snow, three of light. The
+  *Snow on the ground* slider shows the cover and sets it. Roads keep grey slush where traffic
+  drives: the lanes and junction connectors are drawn into a top-down track map, so the wheel
+  tracks follow the lanes, through turns too; trodden paths follow the footways. Pavements,
+  grass, roofs, tree crowns and the roofs and bonnets of cars turn white; facades stay clear.
+  The snow throws light back: a brighter, cooler ground bounce, stronger at night. Without
+  snowfall it melts over minutes (faster in sun and rain).
+- **Weather that changes by itself** (generator checkbox, free roam *Changing*, the default):
+  a state holds for one to three minutes, then the next is drawn by season (snow and frost in
+  winter, rain otherwise; never the same twice) and the weather eases into it over about
+  20 s. The HUD names the current weather.
+- **Christmas mode** (free roam start screen toggle, on by default from December to
+  6 January; generator checkbox): the date is 24 December and the weather is fixed to winter:
+  snowfall, light snow, overcast, a frosty clear sky and now and then a blizzard, never rain
+  (G cycles only these). The snow stays (at least 80 % cover), and the street trees (near a
+  road or path) carry coloured lights that glow at night.
 
-The wet look is a shader patch on the realistic materials, driven by shared uniforms. Changing
+The wet and snowy look is a shader patch on the realistic materials, driven by shared uniforms. Changing
 the weather recompiles nothing. Semantic colours, exports and traffic are not affected. In
 free roam, wet roads reduce grip. The free-roam tab takes over the clock (time, date, rate)
 and the weather from the generator.

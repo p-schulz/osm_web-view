@@ -1,6 +1,7 @@
-// Weather: rain particles, wet surfaces and puddles that build up while it rains and dry
-// afterwards. Wetness and puddles are a shader patch on the realistic materials, driven by
-// shared uniforms, so changing them never recompiles anything.
+// Weather: rain and snow particles, wet surfaces and puddles that build up while it rains and
+// dry afterwards, and snow that settles while it snows and melts afterwards. Wetness, puddles
+// and snow are a shader patch on the realistic materials, driven by shared uniforms, so
+// changing them never recompiles anything. WeatherCycle changes the weather by itself.
 //
 // Puddles form where a tileable noise field lies below a water level. The level is set from
 // the noise distribution, so `puddles` is the covered fraction of flat paved ground. Puddles
@@ -11,16 +12,22 @@ import * as THREE from 'three';
 
 // Per material: k = how much it darkens when wet, puddle = puddles on flat parts,
 // bias = fills earlier (potholes, unpaved ground). Unlisted materials stay dry.
+// snow = how much snow settles on its upward faces, track = ground where lane tracks
+// (traffic) keep the snow down to grey slush.
 function spec(key) {
-  if (/^(road_unpaved|path_unpaved)$/.test(key)) return { k: 0.8, puddle: true, bias: 0.07 };
-  if (key === 'pothole') return { k: 1, puddle: true, bias: 0.35 };
-  if (/^(road|sidewalk|path_paved|cycleway|steps|bus_lane|marking_|curb$|manhole|expansion_joint|roof_flat|parapet|helipad|bridge|lu_)/.test(key)) return { k: 1, puddle: true, bias: 0 };
-  if (/^decal_(dirt|flowers|leaves)$/.test(key)) return { k: 0.4, puddle: false, bias: 0 };
-  if (/^decal_/.test(key)) return { k: 1, puddle: true, bias: 0 };
-  if (/^(facade_|roller_door)/.test(key)) return { k: 0.5, puddle: false, bias: 0 };
-  if (/^(dumpster_|wheelie_|container_|barrel_|vending_body|stand_|awning_|pallet|crate|cone|trash_bag|car_paint|car_glass|car_trim|stair_steel|bike_|tyre)/.test(key)) return { k: 0.5, puddle: false, bias: 0 };
-  if (/^(roof_tiles|roof_hvac|ballast|sleeper|rail_steel|wall|fence|guard_rail|pole_metal|bench_wood|bin|bollard|hydrant|post_box|cabinet|ad_column|shelter_frame|sign_back|trunk)$/.test(key)) return { k: 0.6, puddle: false, bias: 0 };
-  if (/^(ground|grass|forest_floor|farmland|sand|pitch|playground|hedge|foliage|foliage_conifer)$/.test(key)) return { k: 0.4, puddle: false, bias: 0 };
+  const g = { snow: 1, track: 1 }, top = { snow: 1, track: 0 };
+  if (/^(road_unpaved|path_unpaved)$/.test(key)) return { k: 0.8, puddle: true, bias: 0.07, ...g };
+  if (key === 'pothole') return { k: 1, puddle: true, bias: 0.35, ...g };
+  if (/^(roof_flat|parapet|helipad)$/.test(key)) return { k: 1, puddle: true, bias: 0, ...top };
+  if (/^(road|sidewalk|path_paved|cycleway|steps|bus_lane|marking_|curb$|manhole|expansion_joint|bridge|lu_)/.test(key)) return { k: 1, puddle: true, bias: 0, ...g };
+  if (/^decal_(dirt|flowers|leaves)$/.test(key)) return { k: 0.4, puddle: false, bias: 0, ...g };
+  if (/^decal_/.test(key)) return { k: 1, puddle: true, bias: 0, ...g };
+  if (/^(facade_|roller_door)/.test(key)) return { k: 0.5, puddle: false, bias: 0, ...top };
+  if (/^(car_paint|car_glass|car_trim)/.test(key)) return { k: 0.5, puddle: false, bias: 0, snow: 0.9, track: 0 };
+  if (/^(dumpster_|wheelie_|container_|barrel_|vending_body|stand_|awning_|pallet|crate|cone|trash_bag|stair_steel|bike_|tyre)/.test(key)) return { k: 0.5, puddle: false, bias: 0, ...top };
+  if (/^(roof_tiles|roof_hvac|ballast|sleeper|rail_steel|wall|fence|guard_rail|pole_metal|bench_wood|bin|bollard|hydrant|post_box|cabinet|ad_column|shelter_frame|sign_back|trunk)$/.test(key)) return { k: 0.6, puddle: false, bias: 0, ...top };
+  if (/^(hedge|foliage|foliage_conifer)$/.test(key)) return { k: 0.4, puddle: false, bias: 0, ...top };
+  if (/^(ground|grass|forest_floor|farmland|sand|pitch|playground)$/.test(key)) return { k: 0.4, puddle: false, bias: 0, ...g };
   return null;
 }
 
@@ -72,7 +79,9 @@ function coverageTable(T) {
 
 const GLSL_COMMON = /* glsl */ `
 uniform float uWxWet, uWxPuddle, uWxRain, uWxTime, uWxK, uWxBias, uWxPuddleOn;
-uniform sampler2D uWxNoise;
+uniform float uWxSnow, uWxSnowOn, uWxTrackOn;
+uniform sampler2D uWxNoise, uWxTrack;
+uniform vec3 uWxTrackBox;
 uniform vec3 uWxSkyZ, uWxSkyM, uWxSkyH, uWxGlow;
 varying vec3 vWxPos;
 varying float vWxUp;
@@ -112,6 +121,25 @@ if (uWxWet + uWxPuddle > 0.0005) {
     normal = normalize(normal + (viewMatrix * vec4(g.x * 0.6, 0.0, g.y * 0.6, 0.0)).xyz);
   }
 }
+// Snow: settles on what faces up, in patches that close up as the cover grows; where traffic
+// drives (lane tracks, also through junctions) it stays grey slush.
+if (uWxSnow > 0.001 && uWxSnowOn > 0.0) {
+  vec2 p = vWxPos.xz;
+  float n = 0.6 * texture2D(uWxNoise, p * 0.09).r + 0.4 * texture2D(uWxNoise, p * 0.41).r;
+  float c = clamp(uWxSnow * 1.45 - n * 0.6, 0.0, 1.0);
+  float wxS = smoothstep(0.04, 0.32, c) * smoothstep(0.3, 0.72, vWxUp) * uWxSnowOn;
+  if (uWxTrackOn > 0.0) {
+    vec2 t2 = texture2D(uWxTrack, (p - uWxTrackBox.xy) * uWxTrackBox.z).rg;
+    float tr = max(t2.r, t2.g * 0.55) * uWxTrackOn;     // wheel tracks, trodden footways
+    float sl = tr * smoothstep(0.02, 0.25, uWxSnow);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.62 + vec3(0.05, 0.055, 0.06), sl);
+    roughnessFactor = mix(roughnessFactor, 0.38, sl);
+    wxS *= 1.0 - tr * (0.93 - 0.25 * smoothstep(0.85, 1.0, uWxSnow));
+  }
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.88, 0.93) * (0.92 + 0.08 * n), wxS);
+  roughnessFactor = mix(roughnessFactor, 0.82, wxS);
+  metalnessFactor = mix(metalnessFactor, 0.0, wxS);
+}
 `;
 const GLSL_REFLECT = /* glsl */ `
 if (wxPud + wxW > 0.001) {
@@ -130,7 +158,10 @@ if (wxPud + wxW > 0.001) {
 export class Weather {
   constructor() {
     this.rain = 0; this.fog = 0;    // set by the user
+    this.snow = 0;                  // snowfall 0..1, set by the user
     this.wet = 0; this.puddles = 0; // grow while it rains, dry afterwards
+    this.snowCover = 0;             // settles while it snows, melts afterwards
+    this.xmas = false;              // Christmas: snow stays put
     const T = noiseData();
     this.level = coverageTable(T);
     const bytes = new Uint8Array(T.N * T.N * 4);
@@ -142,13 +173,20 @@ export class Weather {
     this.uniforms = {
       uWxWet: { value: 0 }, uWxPuddle: { value: 0 }, uWxRain: { value: 0 }, uWxTime: { value: 0 }, uWxNoise: { value: tex },
       uWxSkyZ: { value: new THREE.Color() }, uWxSkyM: { value: new THREE.Color() }, uWxSkyH: { value: new THREE.Color() }, uWxGlow: { value: new THREE.Color(0, 0, 0) },
+      uWxSnow: { value: 0 }, uWxTrack: { value: blankTrack() }, uWxTrackBox: { value: new THREE.Vector3(0, 0, 0) },
     };
     this.rainFx = new RainFX();
+    this.snowFx = new SnowFX();
   }
 
   // Advance wetness and puddles. sunK: 0 at night, 1 in full sun (faster drying).
   update(dt, sunK = 0.5) {
     const r = this.rain;
+    // Snow settles in about a minute of heavy snowfall (three of light); without snow it melts
+    // over minutes (faster in sun and rain; hardly at all at Christmas).
+    if (this.snow > 0.02) this.snowCover = Math.min(1, this.snowCover + dt * this.snow * 0.017);
+    else if (this.snowCover > 0) this.snowCover = Math.max(0, this.snowCover - dt * (0.0015 + 0.006 * sunK + 0.02 * r) * (this.xmas ? 0.1 : 1));
+    if (this.xmas) this.snowCover = Math.max(this.snowCover, 0.8);      // Christmas: it stays white
     if (r > 0.02) {
       this.wet = Math.min(1, this.wet + dt * (0.08 + 0.35 * r));
       // Up to 22 % of flat paved ground, in about 90 s of heavy rain.
@@ -167,6 +205,12 @@ export class Weather {
     u.uWxWet.value = this.wet;
     u.uWxRain.value = this.rain;
     u.uWxPuddle.value = this.puddles > 0.001 ? this.level(this.puddles) : 0;
+    u.uWxSnow.value = this.snowCover;
+  }
+  // Lane tracks of the traffic as a top-down texture over [-half, half]^2 (three.js x, z).
+  setTracks(tex, half) {
+    this.uniforms.uWxTrack.value = tex ?? blankTrack();
+    this.uniforms.uWxTrackBox.value.set(-half, -half, 1 / (2 * half));
   }
   setSky([z, m, h], night = 0) {
     const u = this.uniforms;
@@ -182,7 +226,8 @@ export class Weather {
     const shared = this.uniforms, prev = m.onBeforeCompile;
     m.onBeforeCompile = (sh, r) => {
       prev?.call(m, sh, r);
-      Object.assign(sh.uniforms, shared, { uWxK: { value: sp.k }, uWxBias: { value: sp.bias }, uWxPuddleOn: { value: sp.puddle ? 1 : 0 } });
+      Object.assign(sh.uniforms, shared, { uWxK: { value: sp.k }, uWxBias: { value: sp.bias }, uWxPuddleOn: { value: sp.puddle ? 1 : 0 },
+        uWxSnowOn: { value: sp.snow ?? 0 }, uWxTrackOn: { value: sp.track ?? 0 } });
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vWxPos;\nvarying float vWxUp;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvWxPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWxUp = normalize(mat3(modelMatrix) * objectNormal).y;');
@@ -191,7 +236,7 @@ export class Weather {
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + GLSL_SURFACE)
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + GLSL_REFLECT);
     };
-    m.customProgramCacheKey = () => 'wx1' + (m.userData.skinKey ?? '');
+    m.customProgramCacheKey = () => 'wx2' + (m.userData.skinKey ?? '');
     m.needsUpdate = true;
   }
 }
@@ -264,3 +309,79 @@ export class RainFX {
     this.mesh.geometry.setDrawRange(0, 2 * Math.round(this.max * Math.min(1, rain)));
   }
 }
+
+let blank = null;
+function blankTrack() {
+  if (!blank) { blank = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat); blank.needsUpdate = true; }
+  return blank;
+}
+
+// Falling snow: soft flakes drifting down in a box around a centre point, fixed in the world
+// like the rain.
+export class SnowFX {
+  constructor(max = 14000) {
+    this.max = max;
+    const seed = new Float32Array(max * 3);
+    let s = 7;
+    const r = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+    for (let i = 0; i < max * 3; i++) seed[i] = r();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(seed, 3));
+    this.material = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uBox: { value: new THREE.Vector3(60, 40, 60) },
+        uWind: { value: new THREE.Vector2(0.8, 0.4) }, uSpeed: { value: 1.3 }, uSize: { value: 0.09 }, uScale: { value: 600 },
+        uColor: { value: new THREE.Color('#ffffff') }, uOpacity: { value: 0.9 },
+      },
+      vertexShader: /* glsl */ `
+        uniform float uTime, uSpeed, uSize, uScale;
+        uniform vec3 uCenter, uBox;
+        uniform vec2 uWind;
+        varying float vA;
+        void main() {
+          vec3 s = position;
+          float sp = uSpeed * (0.7 + 0.6 * fract(s.x * 13.1 + s.z * 7.7));
+          float sway = sin(uTime * (0.8 + s.y) + s.x * 40.0) * 0.6;
+          vec3 p;
+          p.xz = uCenter.xz + mod(s.xz * uBox.xz + uWind * uTime + vec2(sway, -sway * 0.6) - uCenter.xz, uBox.xz) - uBox.xz * 0.5;
+          p.y = uCenter.y - uBox.y * 0.15 + mod(s.y * uBox.y - sp * uTime, uBox.y);
+          vec2 e = abs(p.xz - uCenter.xz) / uBox.xz;
+          vA = 1.0 - smoothstep(0.32, 0.5, max(e.x, e.y));
+          vec4 mv = viewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = max(1.5, uSize * (0.6 + 0.8 * fract(s.z * 31.7)) * uScale / -mv.z);
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor; uniform float uOpacity; varying float vA;
+        void main() {
+          float d = length(gl_PointCoord - 0.5);
+          gl_FragColor = vec4(uColor, uOpacity * vA * (1.0 - smoothstep(0.25, 0.5, d)));
+        }`,
+      transparent: true, depthWrite: false,
+    });
+    this.mesh = new THREE.Points(g, this.material);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 5;
+    this.mesh.name = 'snow';
+    this.mesh.visible = false;
+  }
+  // scale: pixels per metre at 1 m from the camera (viewport height / (2 tan(fov / 2))).
+  update(dt, snow, center, dist, color, scale) {
+    const on = snow > 0.01;
+    this.mesh.visible = on;
+    if (!on) return;
+    const u = this.material.uniforms;
+    u.uTime.value += dt;
+    const W = Math.max(36, Math.min(150, dist * 1.25)), H = Math.max(25, Math.min(90, dist * 0.95));
+    u.uBox.value.set(W, H, W);
+    u.uCenter.value.copy(center);
+    u.uSpeed.value = 1.0 + snow * 1.6;
+    u.uWind.value.set(0.6 + snow * 3.5, 0.3 + snow * 1.6);
+    u.uScale.value = scale;
+    u.uOpacity.value = 0.65 + 0.3 * snow;
+    if (color) u.uColor.value.copy(color);
+    this.mesh.geometry.setDrawRange(0, Math.round(this.max * Math.min(1, 0.15 + snow)));
+  }
+}
+
+export { WeatherCycle, CYCLE_STATES } from './weathercycle.js';

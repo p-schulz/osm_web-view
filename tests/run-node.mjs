@@ -18,6 +18,7 @@ import { Player } from '../src/play/player.js';
 import { pointInRing } from '../src/network.js';
 import { districtIdAt, districtChain } from '../src/districts.js';
 import { sunPosition, sunTimes, dayOfYear, presetHour } from '../src/sun.js';
+import { WeatherCycle, CYCLE_STATES } from '../src/weathercycle.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fx = f => join(here, 'fixtures', f);
@@ -651,6 +652,30 @@ function trafficChecks(c, out) {
   const r = { fenceWalk: run(fence, [], []), fenceJump: run(fence, [], [3.3]), carWalk: run(null, [car], []), carJump: run(null, [car], [7.8]), both: run(fence, [car], [3.3, 7.8]), wallJump: run(wall, [], [3.3]) };
   check(r.fenceWalk < 4.8 && r.fenceJump > 12 && r.carWalk < 9.2 && r.carJump > 12 && r.both > 12 && r.wallJump < 4.6, `jumping over a fence and a car ${JSON.stringify(r)}`);
   console.log(`jump: a running walker ends at x = ${JSON.stringify(r)} (fence at 5, car across x 9.1..10.9, city wall at 5)`);
+}
+
+// Weather cycle: states change every 1-3 minutes and the weather eases toward each; snow in
+// winter, none in summer, and at Christmas winter weather only (never rain).
+{
+  const run = (doy, xmas, seconds = 6 * 3600) => {
+    const C = new WeatherCycle({ seed: 7, xmas }), W = { rain: 0, fog: 0, snow: 0 }, seen = {};
+    let changes = 0, prev = null, maxRain = 0, maxSnow = 0, smooth = true, last = { ...W };
+    for (let t = 0; t < seconds; t += 0.5) {
+      const st = C.step(0.5, W, doy);
+      seen[st] = (seen[st] ?? 0) + 0.5;
+      if (st !== prev) { changes++; prev = st; }
+      maxRain = Math.max(maxRain, W.rain); maxSnow = Math.max(maxSnow, W.snow);
+      if (Math.abs(W.rain - last.rain) > 0.07 || Math.abs(W.snow - last.snow) > 0.07) smooth = false;
+      last = { ...W };
+    }
+    return { changes, seen, maxRain, maxSnow, smooth };
+  };
+  const winter = run(355, false), summer = run(190, false), xmas = run(190, true);
+  const avg = 6 * 3600 / winter.changes;
+  check(avg > 55 && avg < 190 && winter.smooth && summer.smooth, `weather cycle: a change every ${avg.toFixed(0)} s, smooth ${winter.smooth}`);
+  check(winter.seen.snow > 0 && winter.maxSnow > 0.9 && summer.maxSnow === 0 && summer.maxRain > 0.9, `weather cycle seasons ${JSON.stringify({ winterSnow: winter.seen.snow, summerSnow: summer.maxSnow, summerRain: summer.maxRain })}`);
+  check(xmas.maxRain === 0 && xmas.seen.snow > xmas.seen.clear && Object.keys(xmas.seen).every(k => CYCLE_STATES[k] && !/rain|storm/.test(k)), `Christmas cycle: winter only ${JSON.stringify(xmas.seen)}`);
+  console.log(`weather cycle: a change every ${avg.toFixed(0)} s; winter ${Object.entries(winter.seen).map(([k, v]) => `${k} ${(100 * v / 21600).toFixed(0)} %`).join(', ')}; Christmas never rains`);
 }
 
 // Default start map: the square that covers a file's full <bounds> (or all nodes without bounds).

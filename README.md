@@ -31,7 +31,7 @@ No build step; three.js and earcut are vendored.
 **Viewer**
 - Time of day with the real sun position and night lighting: headlight cones, lamp pools,
   glow and a colour grade; street lamps inferred along streets where none are mapped
-- Rain, fog and puddles
+- Rain, fog, puddles and snow that settles, weather that changes by itself, Christmas mode
 - Sun shadows
 - Retro pixel style
 
@@ -95,7 +95,7 @@ start screen.
 | O | shadows |
 | T, + / − | tilt, zoom |
 | N, , / . | time of day |
-| G | weather |
+| G | weather (clear, fog, rain, snow, blizzard, changing) |
 | R | retro style |
 | M, P, H | map, pause traffic, help |
 | Y | traffic radius (150, 250, 400, 600 m, whole map) |

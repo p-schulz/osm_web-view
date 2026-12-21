@@ -167,7 +167,7 @@ export const liftOf = (G, z) => (G.flat ? 0.0008 + 0.0024 * z : 0.01 * z);
 
 export function emitLandscape(ms, net, o, feat, G, surface, counts) {
   const osm = net.osm;
-  const out = { points: [], lines: [], lamps: [], seats: [] };
+  const out = { points: [], lines: [], lamps: [], seats: [], trees: [] };
   if (!osm) return out;
   const half = net.half;
   const proj = net.proj;
@@ -308,6 +308,8 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
       const h0 = ground(t.x, t.y) - 0.15;
       tree(ms, t, h0);
       out.points.push(t.x, t.y, t.shrub ? 0.5 : Math.max(0.3, 0.12 + t.H * 0.012));
+      // For Christmas lights: street trees (near a road or path) are the lit ones.
+      if (!t.shrub) out.trees.push(t.x, t.y, h0, t.H, t.R, t.conifer ? 1 : 0, nearWay(t, 12) ? 1 : 0);
     }
     counts.trees = treesOut.filter(t => !t.shrub).length;
     counts.shrubs = treesOut.length - counts.trees;
@@ -461,6 +463,7 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
   }
   out.points = Float32Array.from(out.points);
   out.lamps = Float32Array.from(out.lamps);
+  out.trees = Float32Array.from(out.trees);
   return out;
 }
 

@@ -134,9 +134,17 @@
         <label class="range-label">Fog <output id="fogOut">off</output>
           <input type="range" id="fog" min="0" max="1" step="0.01" value="0">
         </label>
+        <label class="range-label">Snow <output id="snowOut">off</output>
+          <input type="range" id="snow" min="0" max="1" step="0.01" value="0">
+        </label>
         <label class="range-label">Puddles <output id="puddleOut">none</output>
           <input type="range" id="puddles" min="0" max="0.4" step="0.005" value="0">
         </label>
+        <label class="range-label">Snow on the ground <output id="coverOut">none</output>
+          <input type="range" id="snowCover" min="0" max="1" step="0.01" value="0">
+        </label>
+        <label class="check" title="Clear spells, fog, rain and snow take turns every few minutes (snow in winter)"><input type="checkbox" id="wxCycle"> Weather changes by itself</label>
+        <label class="check" title="Snow that stays, snowy weather and lights in the street trees at night"><input type="checkbox" id="xmas"> Christmas</label>
         <label class="check"><input type="checkbox" id="showDistricts"> District limits and names</label>
       </div>
       <div id="layers"></div>

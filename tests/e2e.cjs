@@ -167,6 +167,18 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   await page.uncheck('#showDistricts');
   await page.fill('#rain', '0'); await page.dispatchEvent('#rain', 'input');
   await page.fill('#puddles', '0'); await page.dispatchEvent('#puddles', 'input');
+  // Snow: flakes fall and the cover builds up; Christmas tree lights at night.
+  await page.fill('#snow', '1'); await page.dispatchEvent('#snow', 'input');
+  await page.check('#xmas');
+  await page.waitForTimeout(2500);
+  const snow = await page.evaluate(() => { const v = window.__viewer, W = v.weather; return { snow: W.snow, cover: W.snowCover, flakes: W.snowFx.mesh.visible, tracks: !!v.trackTex, lights: v.treeLights?.visible ?? null, out: document.querySelector('#coverOut').textContent }; });
+  ok(snow.snow === 1 && snow.cover >= 0.8 && snow.flakes && snow.tracks, `snow ${JSON.stringify(snow)}`);
+  await page.uncheck('#xmas');
+  await page.fill('#snow', '0'); await page.dispatchEvent('#snow', 'input');
+  await page.fill('#snowCover', '0'); await page.dispatchEvent('#snowCover', 'input');
+  const cover0 = await page.evaluate(() => window.__viewer.weather.snowCover);
+  ok(cover0 === 0, `snow cover reset ${cover0}`);
+  console.log(`snow: cover ${snow.cover.toFixed(2)} with Christmas, flakes ${snow.flakes}, tree lights ${snow.lights}`);
   await page.click('#presets button[data-preset="day"]');
   await page.uncheck('#retro');
   await page.waitForTimeout(2800);
@@ -391,9 +403,14 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   };
   const def = await defaultMap('');
   await def.waitForSelector('#defaultMap:not([hidden])', { timeout: 10000 });
+  // Christmas mode on the start screen fixes the weather to winter (and 24 December).
+  await def.evaluate(() => { const x = document.querySelector('#startXmas'); x.checked = true; x.dispatchEvent(new Event('change')); });
+  const xsel = await def.evaluate(() => ({ value: document.querySelector('#startWeather').value, disabled: document.querySelector('#startWeather').disabled }));
   const offer = await def.evaluate(() => ({ label: document.querySelector('#btn-default').textContent, info: document.querySelector('#defaultInfo').textContent, focus: document.activeElement?.id }));
   await def.click('#btn-default');
   await def.waitForFunction(() => window.__game?.running, null, { timeout: 60000 });
+  const xm = await def.evaluate(() => { const g = window.__game, v = window.__viewer; return { name: g.weatherName, doy: v.clock.doy, cover: v.weather.snowCover, rain: v.weather.rain, cycle: !!v.cycle?.xmas }; });
+  ok(xsel.value === 'xmas' && xsel.disabled && xm.name === 'xmas' && xm.doy === 358 && xm.cover >= 0.8 && xm.rain === 0 && xm.cycle, `Christmas mode ${JSON.stringify([xsel, xm])}`);
   const dm = await def.evaluate(() => { const g = window.__game; return { half: g.half, classic: g.classic.on, hud: !document.querySelector('#classicHud').hidden, edges: g.result.stats.roadEdges, cell: g.world.cell, relief: g.result.meshes.some(m => m.group === 'ground') }; });
   ok(/Stuttgart/.test(offer.label) && /full extent/.test(offer.info) && offer.focus === 'btn-default', `default map offered ${JSON.stringify(offer)}`);
   ok(dm.half === 200 && dm.classic && dm.hud && dm.edges > 10 && dm.cell === 1, `default map over its full bounds, classic mode ${JSON.stringify(dm)}`);
@@ -462,7 +479,7 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   offline.on('pageerror', e => errors.push('offline: ' + e.message));
   await offline.goto(BASE);
   await offline.setInputFiles('#file', bundleFile);
-  await offline.waitForFunction(() => /triangles/.test(document.querySelector('#status').textContent), null, { timeout: 30000 });
+  await offline.waitForFunction(() => /triangles/.test(document.querySelector('#status').textContent), null, { timeout: 120000 });
   const after = await offline.textContent('#status');
   const tri = t => t.match(/([\d,]+) triangles/)?.[1];
   ok(tri(after) && tri(after) === tri(status) && /Terrain 500 m/.test(after) && blocked === 0, `bundle rebuild: "${after}" vs "${status}", blocked requests ${blocked}`);

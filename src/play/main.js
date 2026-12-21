@@ -157,6 +157,21 @@ const touch = new TouchControls({
   enabled: () => { game.touch = true; },
 });
 const coarse = matchMedia('(pointer: coarse)').matches;
+// Christmas mode (start screen toggle, on by default from December to Epiphany): 24 December,
+// the weather fixed to winter (snow, frost, overcast, now and then a blizzard; never rain),
+// snow that stays and lights in the street trees at night.
+const XMAS_DOY = 358;
+{
+  const d = new Date(), x = $('startXmas'), wx = $('startWeather');
+  if (d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6)) x.checked = true;
+  const sync = () => {
+    if (x.checked) { if (wx.value !== 'xmas') wx.dataset.prev = wx.value; wx.value = 'xmas'; }
+    else if (wx.value === 'xmas') wx.value = wx.dataset.prev || 'cycle';
+    wx.disabled = x.checked;
+  };
+  x.addEventListener('change', sync);
+  sync();
+}
 if (coarse) {
   touch.enable();
   $('startShadows').checked = false;
@@ -175,7 +190,8 @@ async function buildWorld({ raw, hasBuildings, opts, terrain, traffic, view }) {
   game.trafficR = +$('startTraffic').value;
   game.controls = $('startControls').value;
   game.view = view ?? null;
-  game.weatherName = view ? 'custom' : $('startWeather').value;
+  game.xmas = view?.xmas ?? $('startXmas').checked;
+  game.weatherName = game.xmas ? 'xmas' : view ? (view.cycle ? 'cycle' : 'custom') : $('startWeather').value;
   setStatus('Building the world ...');
   await engine.setData({ raw, hasBuildings });
   const result = await engine.build(opts, terrain ?? null);
@@ -198,11 +214,14 @@ function start(result, opts, traffic) {
   tview.setColorMode(game.semantic ? 'semantic' : 'realistic');
   // The clock runs at one minute per second unless the generator page handed over its own.
   const v = game.view, d = new Date();
-  const doy = v?.doy ?? dayOfYear(new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), 12)));
+  const doy = game.xmas ? XMAS_DOY : v?.doy ?? dayOfYear(new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), 12)));
   viewer.setClock({ lat: opts.lat, doy, rate: v?.rate || 1 / 60 });
   viewer.setClock({ hour: v?.hour ?? viewer.presetHour(game.time) });
-  if (v) viewer.setWeather({ rain: v.rain ?? 0, fog: v.fog ?? 0, puddles: v.puddles ?? 0, wet: v.wet ?? 0 });
-  else setWeatherPreset(game.weatherName, true);
+  viewer.setXmas(game.xmas);
+  if (v) viewer.setWeather({ rain: v.rain ?? 0, fog: v.fog ?? 0, snow: v.snow ?? 0, puddles: v.puddles ?? 0, wet: v.wet ?? 0, snowCover: v.snowCover ?? 0 });
+  if (!v || v.cycle || game.xmas) setWeatherPreset(game.weatherName, true);
+  // Christmas starts white, with snow falling.
+  if (game.xmas) viewer.setWeather({ rain: 0, puddles: 0, wet: 0, snowCover: Math.max(0.9, viewer.weather.snowCover), snow: Math.max(viewer.weather.snow, 0.4) });
   viewer.focus = camTarget;
   viewer.onLighting = () => tview.setNight(viewer.night);
   applyLook();
@@ -435,7 +454,7 @@ window.addEventListener('keydown', e => {
     game.time = next[0]; viewer.animateTo(viewer.presetHour(next[0])); flash(PRESET_LABEL[next[0]]);
   }
   else if (e.code === 'Comma' || e.code === 'Period') viewer.animateTo(viewer.clock.hour + (e.code === 'Comma' ? -1 : 1), { dur: 0.8, dir: 'shortest' });
-  else if (e.code === 'KeyG') { const i = WEATHER_ORDER.indexOf(game.weatherName); setWeatherPreset(WEATHER_ORDER[(i + 1) % WEATHER_ORDER.length]); }
+  else if (e.code === 'KeyG') { const L = game.xmas ? XMAS_ORDER : WEATHER_ORDER, i = L.indexOf(game.weatherName); setWeatherPreset(L[(i + 1) % L.length]); }
   else if (e.code === 'KeyR') { game.retro = !game.retro; applyLook(); flash(game.retro ? 'Retro pixel style' : 'Standard style'); }
   else if (e.code === 'KeyB') { game.glow = !game.glow; applyLook(); flash(game.glow ? 'Glow on' : 'Glow off'); }
   else if (e.code === 'KeyV') { game.hideTrees = !game.hideTrees; viewer.setGroupVisible('vegetation', !game.hideTrees); flash(game.hideTrees ? 'Trees hidden' : 'Trees shown'); }
@@ -461,11 +480,18 @@ function applyLook() {
   viewer.setGlow(game.glow);
 }
 const WEATHER_ORDER = ['clear', 'fog', 'rain', 'storm'];
-const WEATHER = { clear: { rain: 0, fog: 0, label: 'Clear' }, fog: { rain: 0, fog: 0.75, label: 'Fog' }, rain: { rain: 0.45, fog: 0.1, label: 'Rain' }, storm: { rain: 1, fog: 0.25, label: 'Heavy rain' } };
+const WEATHER = { clear: { rain: 0, fog: 0, snow: 0, label: 'Clear' }, fog: { rain: 0, fog: 0.75, snow: 0, label: 'Fog' }, rain: { rain: 0.45, fog: 0.1, snow: 0, label: 'Rain' }, storm: { rain: 1, fog: 0.25, snow: 0, label: 'Heavy rain' },
+  snow: { rain: 0, fog: 0.15, snow: 0.5, label: 'Snow' }, blizzard: { rain: 0, fog: 0.45, snow: 1, label: 'Blizzard' }, cycle: { label: 'Changing weather' },
+  xmas: { label: 'Christmas: winter weather' } };
+WEATHER_ORDER.push('snow', 'blizzard', 'cycle');
+const XMAS_ORDER = ['xmas', 'snow', 'blizzard', 'clear'];      // G in Christmas mode: winter only
 function setWeatherPreset(name, quiet = false) {
   const w = WEATHER[name] ?? WEATHER.clear;
   game.weatherName = WEATHER[name] ? name : 'clear';
-  viewer.setWeather({ rain: w.rain, fog: w.fog });
+  // Changing: the viewer's weather cycle takes over (snow in winter; at Christmas winter only).
+  const auto = game.weatherName === 'cycle' || game.weatherName === 'xmas';
+  viewer.setWeatherCycle(auto, (Date.now() & 0xffff) + 1);
+  if (!auto) viewer.setWeather({ rain: w.rain, fog: w.fog, snow: w.snow });
   if (!quiet) flash(w.label);
 }
 
@@ -707,7 +733,8 @@ function updateHud() {
   if (aimOn()) updateAimUI();
   const W = viewer.weather;
   $('clockTime').textContent = formatClock(viewer.clock.hour);
-  $('clockWx').textContent = W.rain > 0.6 ? 'heavy rain' : W.rain > 0.02 ? 'rain' : W.fog > 0.3 ? 'fog' : W.puddles > 0.01 ? 'wet' : '';
+  $('clockWx').textContent = W.snow > 0.7 ? 'blizzard' : W.snow > 0.05 ? 'snow' : W.rain > 0.6 ? 'heavy rain' : W.rain > 0.02 ? 'rain' : W.fog > 0.3 ? 'fog'
+    : W.snowCover > 0.3 ? 'snowy' : W.puddles > 0.01 ? 'wet' : viewer.cycle ? viewer.weatherLabel.toLowerCase() : '';
   const p = game.player, J = game.jobs, C = game.classic;
   if (p.mode === 'car') {
     $('mode').textContent = `Driving · ${p.car.police ? 'police car' : p.car.type}`;

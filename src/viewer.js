@@ -5,7 +5,7 @@ import { MapControls } from 'three/addons/controls/MapControls.js';
 import { realisticMaterial, semanticMaterial, windowGlow, glowTexture } from './materials.js';
 import { lightingAt, sunPosition, SkyTexture, RetroPass, presetHour } from './lighting.js';
 import { StylePass } from './post.js';
-import { Weather } from './weather.js';
+import { Weather, WeatherCycle, CYCLE_STATES } from './weather.js';
 import { NEON_COLOURS } from './surfaces.js';
 
 // Groups that stand up from the ground and cast shadows (flat layers only receive them).
@@ -67,7 +67,7 @@ export class Viewer {
     this.skyTex = new SkyTexture();
     this.skyBg = this.skyTex.texture;
     this.weather = new Weather();
-    this.scene.add(this.weather.rainFx.mesh);
+    this.scene.add(this.weather.rainFx.mesh, this.weather.snowFx.mesh);
     this.focus = null;        // rain centre; defaults to the orbit target
     this._wetShown = -1;
     this.retro = null;
@@ -263,6 +263,8 @@ export class Viewer {
     this.scene.fog = new THREE.Fog(this.fogColor, this.fogBase.near, this.fogBase.far);
     this.applyBackground();
     this.setLamps(result.objects?.lamps ?? null);
+    this.buildTracks(result.traffic, half);
+    this.setTreeLights(result.objects?.trees ?? null);
     this.setNeon(result.objects?.neon ?? null);
   }
 
@@ -307,10 +309,11 @@ export class Viewer {
   }
   // Preset times (dawn, day, dusk, night) for the current date and latitude.
   presetHour(name) { return presetHour(name, this.clock.lat, this.clock.doy); }
-  // Partial update: {rain, fog} in 0..1; {puddles, wet} to set the current state directly.
+  // Partial update: {rain, fog, snow} in 0..1; {puddles, wet, snowCover} to set the current
+  // state directly.
   setWeather(w) {
     const W = this.weather;
-    for (const k of ['rain', 'fog', 'puddles', 'wet']) if (w[k] != null) W[k] = Math.max(0, Math.min(k === 'puddles' ? 0.4 : 1, +w[k]));
+    for (const k of ['rain', 'fog', 'snow', 'puddles', 'wet', 'snowCover']) if (w[k] != null) W[k] = Math.max(0, Math.min(k === 'puddles' ? 0.4 : 1, +w[k]));
     if (w.puddles != null && W.puddles > 0) W.wet = Math.max(W.wet, 0.3);
     W.sync();
     this.applyLighting(true);
@@ -320,8 +323,22 @@ export class Viewer {
     const h = this.presetHour(name);
     if (animate) this.animateTo(h); else this.setClock({ hour: h });
   }
+  // The weather changing by itself (see WeatherCycle); off: it stays as it is.
+  setWeatherCycle(on, seed = 1) {
+    this.cycle = on ? new WeatherCycle({ seed, xmas: this.xmas }) : null;
+  }
+  get weatherLabel() { return this.cycle ? CYCLE_STATES[this.cycle.state].label : null; }
+  // Christmas: snow that stays, a snowy weather cycle and lights in the street trees at night.
+  setXmas(on) {
+    this.xmas = !!on;
+    this.weather.xmas = this.xmas;
+    if (this.cycle) this.cycle.xmas = this.xmas;
+    this.updateTreeLights();
+  }
+
   step(dt) {
     const c = this.clock;
+    if (this.cycle) this.cycle.step(dt, this.weather, c.doy);
     if (this.tween) {
       const T = this.tween;
       T.t = Math.min(1, T.t + dt / T.dur);
@@ -338,12 +355,20 @@ export class Viewer {
     // Rain streaks take the sky light, but stay visible at night (city light).
     const tint = this.light ? this.light.hemiSky.clone().multiplyScalar(Math.min(1.2, this.light.hemiI * 0.62)).addScalar(0.06 + 0.22 * this.night) : null;
     this.weather.rainFx.mesh.visible = this.colorMode !== 'semantic';
-    if (this.colorMode !== 'semantic') this.weather.rainFx.update(dt, this.weather.rain, center, this.camera.position.distanceTo(center), tint);
+    this.weather.snowFx.mesh.visible = this.colorMode !== 'semantic';
+    if (this.colorMode !== 'semantic') {
+      const dist = this.camera.position.distanceTo(center);
+      this.weather.rainFx.update(dt, this.weather.rain, center, dist, tint);
+      const px = this.renderer.domElement.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
+      const flake = this.light ? this.light.hemiSky.clone().multiplyScalar(Math.min(1.3, 0.35 + this.light.hemiI * 0.6)).addScalar(0.25 + 0.15 * this.night) : null;
+      this.weather.snowFx.update(dt, this.weather.snow, center, dist, flake, px);
+    }
+    if (this.treeLights?.visible) this.treeLights.material.opacity = 0.8 + 0.2 * Math.sin(performance.now() / 380);
   }
   // Recompute sun, sky, fog and night styling when the clock or the weather changed.
   applyLighting(force) {
     const c = this.clock, W = this.weather;
-    const key = `${Math.round(c.hour * 240)}|${c.doy}|${c.lat.toFixed(2)}|${W.rain.toFixed(3)}|${W.fog.toFixed(3)}`;
+    const key = `${Math.round(c.hour * 240)}|${c.doy}|${c.lat.toFixed(2)}|${W.rain.toFixed(3)}|${W.fog.toFixed(3)}|${W.snow.toFixed(3)}|${W.snowCover.toFixed(2)}`;
     if (!force && key === this.lightKey) return;
     this.lightKey = key;
     const sun = sunPosition(c.lat, c.hour, c.doy);
@@ -371,7 +396,7 @@ export class Viewer {
     if (!f) return;
     f.color.set(sem ? '#000000' : this.fogColor);
     // Fog thickens the air from the full extent down to about 45 m; rain adds a little haze.
-    const amt = sem ? 0 : Math.min(1, Math.max(this.weather.fog, this.weather.rain * 0.3));
+    const amt = sem ? 0 : Math.min(1, Math.max(this.weather.fog, this.weather.rain * 0.3, this.weather.snow * 0.45));
     const far = Math.exp(Math.log(this.fogBase.far) + (Math.log(45) - Math.log(this.fogBase.far)) * Math.pow(amt, 0.7));
     f.far = far;
     f.near = amt > 0 ? Math.min(this.fogBase.near, far * (0.35 - 0.3 * amt)) : this.fogBase.near;
@@ -400,6 +425,78 @@ export class Viewer {
       m.emissiveIntensity = f * 0.6;
     }
   }
+  // Where traffic drives: lanes and junction connectors drawn into a top-down texture, so
+  // snow stays slush in the wheel tracks (weather.js). One band per lane, a lighter ridge
+  // between the wheels where the resolution allows.
+  buildTracks(T, half) {
+    if (this.trackTex) { this.trackTex.dispose(); this.trackTex = null; }
+    if (!T?.paths?.length || typeof document === 'undefined') { this.weather.setTracks(null, half); return; }
+    const S = 2048, k = S / (2 * half);
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+    g.lineCap = 'round'; g.lineJoin = 'round';     // soft edges come from texture filtering
+    const draw = (list, style, w) => {
+      g.strokeStyle = style; g.lineWidth = w;
+      for (const q of list) {
+        g.beginPath();
+        for (let i = 0; i < q.length; i += 3) { const x = (q[i] + half) * k, y = (half - q[i + 1]) * k; if (i) g.lineTo(x, y); else g.moveTo(x, y); }
+        g.stroke();
+      }
+    };
+    const lanes = T.paths.filter(P => P.kind === 'lane' || P.kind === 'conn').map(P => P.pts);
+    const walks = (T.ped?.links ?? []).filter(l => l.cw < 0).map(l => l.pts);
+    // Red: lanes (wheel tracks); green: trodden footways.
+    g.globalCompositeOperation = 'lighter';
+    draw(lanes, 'rgba(255,0,0,0.95)', Math.max(1.5, 2.5 * k));
+    draw(walks, 'rgba(0,255,0,0.8)', Math.max(1.2, 1.3 * k));
+    g.globalCompositeOperation = 'source-over';
+    if (k > 1.5) draw(lanes, 'rgba(0,0,0,0.4)', 0.6 * k);
+    const t = this.trackTex = new THREE.CanvasTexture(c);
+    t.flipY = false;
+    t.anisotropy = 4;
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    t.colorSpace = THREE.NoColorSpace;
+    this.weather.setTracks(t, half);
+  }
+
+  // Christmas lights in street trees: coloured bulbs on a spiral round each crown, glowing at
+  // night in Christmas mode. trees: [x, y, h0, H, R, conifer, lit] per tree.
+  setTreeLights(trees) {
+    if (this.treeLights) { this.scene.remove(this.treeLights); this.treeLights.geometry.dispose(); this.treeLights = null; }
+    if (!trees?.length) return;
+    const pos = [], col = [], C = [[2.6, 0.35, 0.25], [2.4, 1.7, 0.5], [0.4, 2.2, 0.6], [0.5, 0.9, 2.6], [2.3, 2.0, 1.6]];
+    let n = 0;
+    for (let i = 0; i < trees.length; i += 7) {
+      if (!trees[i + 6]) continue;
+      const x = trees[i], y = trees[i + 1], h0 = trees[i + 2], H = trees[i + 3], R = trees[i + 4], con = trees[i + 5];
+      const N = 16, turns = 3.2, ph = (x * 0.37 + y * 0.71) % 6.283;
+      for (let k = 0; k < N; k++) {
+        const t = (k + 0.5) / N, a = ph + t * turns * 6.283;
+        const h = h0 + H * (con ? 0.25 + 0.7 * t : 0.42 + 0.5 * t);
+        const r = R * 1.04 * (con ? 1 - 0.85 * t : Math.sin(Math.PI * (0.18 + 0.75 * t)));
+        pos.push(x + Math.cos(a) * r, h, -(y + Math.sin(a) * r));
+        col.push(...C[(k + n) % C.length]);
+      }
+      n++;
+    }
+    if (!pos.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    const m = new THREE.PointsMaterial({ size: 0.85, sizeAttenuation: true, map: glowTexture('spot'), vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    this.treeLights = new THREE.Points(g, m);
+    this.treeLights.name = 'tree_lights';
+    this.treeLights.renderOrder = 6;
+    this.treeLights.frustumCulled = false;
+    this.scene.add(this.treeLights);
+    this.updateTreeLights();
+  }
+  updateTreeLights() {
+    if (this.treeLights) this.treeLights.visible = !!this.xmas && (this.night ?? 0) > 0.12 && this.colorMode !== 'semantic';
+  }
+
   // Pools of light under street lamps (additive ground decals).
   setLamps(lamps) {
     if (this.lampPools) { this.scene.remove(this.lampPools); this.lampPools.geometry.dispose(); this.lampPools = null; }
@@ -437,6 +534,7 @@ export class Viewer {
     this.updateLampPools();
   }
   updateLampPools() {
+    this.updateTreeLights();
     // Wet ground reflects more of the light.
     const wet = 1 + 0.7 * this.weather.wet;
     if (this.neonPools) {

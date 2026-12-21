@@ -122,6 +122,8 @@ export class TrafficView {
     // Little metalness: without an environment map metallic paint only goes dark.
     const sk = (m, o) => skinMaterial(Object.assign(m.clone(), o), { instanced: true });
     this.skinMats = { paint: sk(this.mats.paint, { metalness: 0.12, roughness: 0.5 }), glass: sk(this.mats.glass, { metalness: 0.25, roughness: 0.18 }), dark: sk(this.mats.dark, {}) };
+    // Rain and snow on the vehicles too: wet paint, snow on roofs and bonnets.
+    for (const [m, key] of [[this.skinMats.paint, 'car_paint'], [this.skinMats.glass, 'car_glass'], [this.skinMats.dark, 'car_trim']]) viewer.weather?.patch(m, key);
     const unit = { x: 0, y: 0, z: 0, sx: 1, sy: 1, sz: 1 };
     const boxGeo = () => partGeometry(partFaces({ ...unit, shape: 'box' }));
     this.pools = {

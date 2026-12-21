@@ -235,7 +235,7 @@ const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${Stri
 $('date').value = todayISO();
 viewer.setClock({ doy: dayOfYear($('date').value), hour: +$('hour').value });
 const dragging = new Set();
-for (const id of ['hour', 'puddles']) {
+for (const id of ['hour', 'puddles', 'rain', 'fog', 'snow', 'snowCover']) {
   $(id).addEventListener('pointerdown', () => dragging.add(id));
   window.addEventListener('pointerup', () => dragging.delete(id));
 }
@@ -249,6 +249,15 @@ $('presets').addEventListener('click', e => {
 $('rain').addEventListener('input', () => { viewer.setWeather({ rain: +$('rain').value }); $('rainOut').textContent = pct(+$('rain').value); });
 $('fog').addEventListener('input', () => { viewer.setWeather({ fog: +$('fog').value }); $('fogOut').textContent = pct(+$('fog').value); });
 $('puddles').addEventListener('input', () => { viewer.setWeather({ puddles: +$('puddles').value }); syncClockUI(true); });
+$('snow').addEventListener('input', () => { viewer.setWeather({ snow: +$('snow').value }); $('snowOut').textContent = pct(+$('snow').value); });
+$('snowCover').addEventListener('input', () => { viewer.setWeather({ snowCover: +$('snowCover').value }); syncClockUI(true); });
+$('wxCycle').addEventListener('change', () => viewer.setWeatherCycle($('wxCycle').checked, Date.now() & 0xffff));
+$('xmas').addEventListener('change', () => {
+  viewer.setXmas($('xmas').checked);
+  // Christmas starts white unless there is snow already.
+  if ($('xmas').checked && viewer.weather.snowCover < 0.5) { viewer.setWeather({ snowCover: 0.85, snow: Math.max(viewer.weather.snow, 0.3) }); }
+  syncClockUI(true);
+});
 viewer.onLighting = () => trafficView.setNight(viewer.night);
 let clockUiAt = 0;
 function syncClockUI(force = false) {
@@ -259,6 +268,10 @@ function syncClockUI(force = false) {
   if (!dragging.has('hour')) $('hour').value = c.hour.toFixed(2);
   $('clockOut').textContent = formatClock(c.hour);
   if (!dragging.has('puddles')) $('puddles').value = W.puddles.toFixed(3);
+  if (!dragging.has('snowCover')) $('snowCover').value = W.snowCover.toFixed(2);
+  $('coverOut').textContent = W.snowCover > 0.01 ? pct(W.snowCover) : 'none';
+  // The weather cycle (or Christmas) moves the sliders.
+  for (const k of ['rain', 'fog', 'snow']) if (!dragging.has(k) && Math.abs(+$(k).value - W[k]) > 0.005) { $(k).value = W[k].toFixed(2); $(k + 'Out').textContent = pct(W[k]); }
   $('puddleOut').textContent = W.puddles > 0.002 ? `${Math.round(W.puddles * 100)} % of paving` : W.wet > 0.02 ? 'wet' : 'none';
 }
 
@@ -425,7 +438,7 @@ $('btn-play').addEventListener('click', () => {
       terrain: g ? { x0: g.x0, step: g.step, n: g.n, originElevation: g.originElevation, data: new Float32Array(g.data) } : null,
       traffic: trafficSettings(),
       view: { hour: viewer.clock.hour, doy: viewer.clock.doy, rate: viewer.clock.rate, rain: viewer.weather.rain, fog: viewer.weather.fog,
-        puddles: viewer.weather.puddles, wet: viewer.weather.wet, retro: $('retro').checked, glow: $('glow').checked, classic: $('playClassic').checked, shadows: true },
+        puddles: viewer.weather.puddles, wet: viewer.weather.wet, snow: viewer.weather.snow, snowCover: viewer.weather.snowCover, cycle: !!viewer.cycle, xmas: !!viewer.xmas, retro: $('retro').checked, glow: $('glow').checked, classic: $('playClassic').checked, shadows: true },
     }, location.origin);
   };
   window.addEventListener('message', onMsg);
