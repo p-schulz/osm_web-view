@@ -196,9 +196,10 @@ export function parseOSMText(text) {
   throw new Error('Unrecognised file: expected OSM XML or Overpass JSON');
 }
 
-// Centre and half extent (m) of the square that covers the file's <bounds>. Without bounds,
-// the box of street, rail and building nodes, trimmed by 0.5 % per side against stray members.
-export function fileExtent(text) {
+// Centre and half extent (m) of the square that covers the file's <bounds>. Without them, the
+// given fallback box, else the box of street, rail and building nodes, trimmed by 0.5 % per
+// side against stray relation members.
+export function fileExtent(text, fallback = null) {
   let b = null;
   const m = /<bounds\b[^>]*>/.exec(text.slice(0, 16384));
   if (m) {
@@ -206,6 +207,7 @@ export function fileExtent(text) {
     b = { south: v('minlat'), west: v('minlon'), north: v('maxlat'), east: v('maxlon') };
     if (!(b.north > b.south && b.east > b.west)) b = null;
   }
+  if (!b && fallback) b = fallback;
   if (!b) {
     const data = parseOSMText(text), ids = new Set();
     for (const w of data.ways) if (w.tags.highway || w.tags.railway || w.tags.building) for (const id of w.nodes) ids.add(id);

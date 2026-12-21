@@ -228,19 +228,27 @@ function dataExtent(data) {
 }
 
 // ---------- default map ----------
-// An OpenStreetMap export shipped with the site, played over its full <bounds> with terrain.
+// Tübingen: the OpenStreetMap export shipped in osm-files/ (plain or gzipped), played over its
+// full <bounds> with terrain. Without the file, the same box comes live from Overpass.
 // Classic mode follows the start-screen checkbox, which is on by default.
-const DEFAULT_MAP = { url: 'osm-files/map.osm', name: 'Tübingen', countryCode: 'de' };
+const DEFAULT_MAP = {
+  name: 'Tübingen', countryCode: 'de', files: ['osm-files/map.osm', 'osm-files/map.osm.gz'], url: null,
+  bounds: { south: 48.50868, west: 9.03508, north: 48.53301, east: 9.07897 },
+};
 
 async function probeDefaultMap() {
-  try {
-    const r = await fetch(DEFAULT_MAP.url, { method: 'HEAD', cache: 'no-cache' });
-    if (!r.ok) return false;
-    const n = +r.headers.get('content-length');
-    $('defaultInfo').textContent = `OpenStreetMap export, full extent${n > 0 ? ` · ${(n / 1048576).toFixed(1)} MB` : ''}`;
-    $('defaultMap').hidden = false;
-    return true;
-  } catch { return false; }
+  for (const u of DEFAULT_MAP.files) {
+    try {
+      const r = await fetch(u, { method: 'HEAD', cache: 'no-cache' });
+      if (!r.ok) continue;
+      DEFAULT_MAP.url = u;
+      const n = +r.headers.get('content-length');
+      $('defaultInfo').textContent = `OpenStreetMap export, full extent${n > 0 ? ` · ${(n / 1048576).toFixed(1)} MB` : ''}`;
+      break;
+    } catch { /* try the next name */ }
+  }
+  if (!DEFAULT_MAP.url) $('defaultInfo').textContent = 'Full extent, loaded live from Overpass (takes a minute)';
+  $('defaultMap').hidden = false;
 }
 
 async function playDefault() {
@@ -250,19 +258,25 @@ async function playDefault() {
   try {
     const label = `Loading ${DEFAULT_MAP.name}`;
     setStatus(`${label} ...`);
-    const res = await fetch(DEFAULT_MAP.url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const bytes = await readBytes(res, n => setStatus(`${label} ... ${(n / 1048576).toFixed(1)} MB`));
-    const input = await readInput(bytes.buffer);
-    if (input.kind !== 'text') throw new Error('expected an OSM file');
-    const { lat, lon, half } = fileExtent(input.text);
-    if (half > 2500) setStatus(`${DEFAULT_MAP.name}: ${(2 * half / 1000).toFixed(1)} km across. This takes a while and a lot of memory ...`);
+    let raw;
+    if (DEFAULT_MAP.url) {
+      const res = await fetch(DEFAULT_MAP.url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const bytes = await readBytes(res, n => setStatus(`${label} ... ${(n / 1048576).toFixed(1)} MB`));
+      const input = await readInput(bytes.buffer);
+      if (input.kind !== 'text') throw new Error('expected an OSM file');
+      raw = input.text;
+    } else {
+      raw = (await fetchOverpass(DEFAULT_MAP.bounds, { onStatus: m => setStatus(m), buildings: true })).raw;
+    }
+    const { lat, lon, half } = fileExtent(raw, DEFAULT_MAP.bounds);
     let terrain = null;
     if ($('terrain').checked) {
       try { terrain = await loadTerrain(createProjection(lat, lon), half, { onStatus: m => setStatus(m) }); }
       catch (err) { setStatus(`Terrain unavailable (${err.message}), flat ground.`); }
     }
-    await buildWorld({ raw: input.text, hasBuildings: false, opts: { ...DEFAULTS, lat, lon, half, countryCode: DEFAULT_MAP.countryCode }, terrain });
+    setStatus(`Building ${DEFAULT_MAP.name}, ${(2 * half / 1000).toFixed(1)} km across ...`);
+    await buildWorld({ raw, hasBuildings: !DEFAULT_MAP.url, opts: { ...DEFAULTS, lat, lon, half, countryCode: DEFAULT_MAP.countryCode }, terrain });
   } catch (err) {
     setStatus(`Could not load ${DEFAULT_MAP.name}: ${err.message}`, 'error');
   } finally { btn.disabled = false; }
@@ -270,8 +284,7 @@ async function playDefault() {
 
 $('btn-default').addEventListener('click', playDefault);
 if (!location.hash.includes('handoff')) {
-  probeDefaultMap().then(ok => {
-    if (!ok) return;
+  probeDefaultMap().then(() => {
     if (location.hash === '#play') playDefault();
     else $('btn-default').focus();
   });

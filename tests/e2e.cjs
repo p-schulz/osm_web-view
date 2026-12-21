@@ -334,6 +334,13 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   const autoRan = await auto.waitForFunction(() => window.__game?.running, null, { timeout: 60000 }).then(() => true).catch(() => false);
   ok(autoRan && await auto.evaluate(() => window.__game.half === 200), 'play.html#play starts the default map');
   await auto.close();
+  // Without the file the button stays, and the same box comes live from Overpass.
+  const nofile = await browser.newPage();
+  await nofile.route(/osm-files\//, route => route.fulfill({ status: 404, body: 'not found' }));
+  await nofile.goto(BASE + 'play.html');
+  await nofile.waitForSelector('#defaultMap:not([hidden])', { timeout: 10000 });
+  ok(/live from Overpass/.test(await nofile.textContent('#defaultInfo')), 'default map without the file falls back to Overpass');
+  await nofile.close();
   console.log(`default map: ${offer.label}, ${2 * dm.half} m square, ${dm.edges} road edges, classic ${dm.classic ? 'on' : 'off'}`);
 
   // Bundle round trip, offline: a fresh page with all network blocked rebuilds the same mesh.
