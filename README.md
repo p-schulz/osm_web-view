@@ -74,7 +74,7 @@ python3 -m http.server 8000    # or: npm run serve
 Open http://localhost:8000, search a place (or enter `lat, lon`) and press Enter. Export the
 mesh from the side panel, or open **Free roam ↗** to play in the generated area.
 
-`play.html` starts on Tübingen in classic mode, over the full extent of `osm-files/map.osm`
+`play.html` starts on Stuttgart in classic mode, over the full extent of `osm-files/map.osm`
 (or `.osm.gz`; without the file, the same box live from Overpass). `play.html#play` skips the
 start screen.
 

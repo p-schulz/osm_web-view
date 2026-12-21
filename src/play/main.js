@@ -228,12 +228,12 @@ function dataExtent(data) {
 }
 
 // ---------- default map ----------
-// Tübingen: the OpenStreetMap export shipped in osm-files/ (plain or gzipped), played over its
+// Stuttgart: the OpenStreetMap export shipped in osm-files/ (plain or gzipped), played over its
 // full <bounds> with terrain. Without the file, the same box comes live from Overpass.
 // Classic mode follows the start-screen checkbox, which is on by default.
 const DEFAULT_MAP = {
-  name: 'Tübingen', countryCode: 'de', files: ['osm-files/map.osm', 'osm-files/map.osm.gz'], url: null,
-  bounds: { south: 48.50868, west: 9.03508, north: 48.53301, east: 9.07897 },
+  name: 'Stuttgart', countryCode: 'de', files: ['osm-files/map.osm', 'osm-files/map.osm.gz'], url: null,
+  bounds: { south: 48.77234, west: 9.16543, north: 48.78491, east: 9.19105 },
 };
 
 async function probeDefaultMap() {
@@ -596,12 +596,16 @@ function buildMinimap() {
       if (m.group !== group || !AREA[m.material]) continue;
       const P = m.positions, I = m.indices;
       ctx.fillStyle = AREA[m.material];
-      ctx.beginPath();
-      for (let t = 0; t < I.length; t += 3) {
-        const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3;
-        ctx.moveTo(X(P[a]), Y(-P[a + 2])); ctx.lineTo(X(P[b]), Y(-P[b + 2])); ctx.lineTo(X(P[c]), Y(-P[c + 2])); ctx.closePath();
+      // Filled in batches: one path with hundreds of thousands of subpaths makes Chrome's
+      // path building quadratic (minutes for a 2 km city). fill() closes each subpath.
+      for (let t0 = 0; t0 < I.length; t0 += 3 * 2048) {
+        ctx.beginPath();
+        for (let t = t0, t1 = Math.min(I.length, t0 + 3 * 2048); t < t1; t += 3) {
+          const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3;
+          ctx.moveTo(X(P[a]), Y(-P[a + 2])); ctx.lineTo(X(P[b]), Y(-P[b + 2])); ctx.lineTo(X(P[c]), Y(-P[c + 2]));
+        }
+        ctx.fill();
       }
-      ctx.fill();
     }
   }
   ctx.imageSmoothingEnabled = false;

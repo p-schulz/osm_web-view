@@ -327,7 +327,7 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   await def.click('#btn-default');
   await def.waitForFunction(() => window.__game?.running, null, { timeout: 60000 });
   const dm = await def.evaluate(() => { const g = window.__game; return { half: g.half, classic: g.classic.on, hud: !document.querySelector('#classicHud').hidden, edges: g.result.stats.roadEdges, cell: g.world.cell, relief: g.result.meshes.some(m => m.group === 'ground') }; });
-  ok(/Tübingen/.test(offer.label) && /full extent/.test(offer.info) && offer.focus === 'btn-default', `default map offered ${JSON.stringify(offer)}`);
+  ok(/Stuttgart/.test(offer.label) && /full extent/.test(offer.info) && offer.focus === 'btn-default', `default map offered ${JSON.stringify(offer)}`);
   ok(dm.half === 200 && dm.classic && dm.hud && dm.edges > 10 && dm.cell === 1, `default map over its full bounds, classic mode ${JSON.stringify(dm)}`);
   await def.close();
   const auto = await defaultMap('#play');
