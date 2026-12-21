@@ -741,9 +741,10 @@ are nearly off, so the shadow direction never jumps.
   headlights of the vehicle you drive light walls, cars and people. None of them casts
   shadows; only the sun (or moon) does, as before (O).
 - **Glow and colour grade** (on by default on desktop, off on phones; generator checkbox,
-  free roam B): bright light blooms, and the image gets cool shadows, warm highlights, a
-  little more contrast and saturation and a vignette, all growing with the darkness. The
-  retro style replaces it while on.
+  free roam B): bright light blooms (strongest at night). By day the image is a little
+  brighter with a cool blue-grey cast, a light haze that lifts the darks, and softer contrast
+  and colour; at night it gets teal shadows, warm highlights, more contrast and saturation
+  and a vignette; dusk and dawn blend the two. The retro style replaces it while on.
 - Streets have more character: damp dark patches, sealed cracks, flecks of spilt paint and
   gum spots on asphalt and paving.
 
