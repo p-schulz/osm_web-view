@@ -11,7 +11,7 @@ const SOLID = 1e6;   // block height of obstacles that stop everything (trunks, 
 export class WorldGrid {
   constructor(meshes, half, objects = null) {
     this.half = half;
-    this.cell = Math.max(1, half / 600);
+    this.cell = Math.max(1, half / 1000);   // 1 m cells up to 2 × 2 km
     this.n = Math.ceil((2 * half) / this.cell) + 1;
     const N = this.n * this.n;
     this.top = new Float32Array(N).fill(NaN);

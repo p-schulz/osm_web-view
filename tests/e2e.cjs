@@ -307,6 +307,35 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   console.log(`jobs and classic mode: earned $${paid.money}, tank at ${cl.tank?.where} (${cl.tank?.x}, ${cl.tank?.y}), ${pol.units} police unit(s), ${ring.rail} trains/trams running; ${roof?.n} roof stairs, on a roof at ${onRoof.h.toFixed(1)} m`);
   await play.close();
 
+  // Default start map: play.html offers osm-files/map.osm and plays it over its full <bounds>,
+  // in classic mode. West Oakland's export (about 380 × 330 m) stands in for the real file.
+  const oakland = fs.readFileSync(path.join(__dirname, 'fixtures', 'West-Oakland.osm'));
+  const defaultMap = async hash => {
+    const pg = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    pg.on('pageerror', e => errors.push('default map: ' + e.message));
+    await pg.route(/osm-files\/map\.osm$/, route => route.fulfill({ contentType: 'application/xml', body: oakland }));
+    await pg.route(/elevation-tiles-prod/, route => {
+      const [z, x, y] = route.request().url().match(/(\d+)\/(\d+)\/(\d+)\.png$/).slice(1).map(Number);
+      route.fulfill({ contentType: 'image/png', body: terrariumTile(z, x, y) });
+    });
+    await pg.goto(BASE + 'play.html' + hash);
+    return pg;
+  };
+  const def = await defaultMap('');
+  await def.waitForSelector('#defaultMap:not([hidden])', { timeout: 10000 });
+  const offer = await def.evaluate(() => ({ label: document.querySelector('#btn-default').textContent, info: document.querySelector('#defaultInfo').textContent, focus: document.activeElement?.id }));
+  await def.click('#btn-default');
+  await def.waitForFunction(() => window.__game?.running, null, { timeout: 60000 });
+  const dm = await def.evaluate(() => { const g = window.__game; return { half: g.half, classic: g.classic.on, hud: !document.querySelector('#classicHud').hidden, edges: g.result.stats.roadEdges, cell: g.world.cell, relief: g.result.meshes.some(m => m.group === 'ground') }; });
+  ok(/Tübingen/.test(offer.label) && /full extent/.test(offer.info) && offer.focus === 'btn-default', `default map offered ${JSON.stringify(offer)}`);
+  ok(dm.half === 200 && dm.classic && dm.hud && dm.edges > 10 && dm.cell === 1, `default map over its full bounds, classic mode ${JSON.stringify(dm)}`);
+  await def.close();
+  const auto = await defaultMap('#play');
+  const autoRan = await auto.waitForFunction(() => window.__game?.running, null, { timeout: 60000 }).then(() => true).catch(() => false);
+  ok(autoRan && await auto.evaluate(() => window.__game.half === 200), 'play.html#play starts the default map');
+  await auto.close();
+  console.log(`default map: ${offer.label}, ${2 * dm.half} m square, ${dm.edges} road edges, classic ${dm.classic ? 'on' : 'off'}`);
+
   // Bundle round trip, offline: a fresh page with all network blocked rebuilds the same mesh.
   const [bdl] = await Promise.all([page.waitForEvent('download'), page.click('#btn-save-osm')]);
   const bundleFile = path.join(outDir, bdl.suggestedFilename());

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { parseOSMText } from '../src/osm.js';
+import { parseOSMText, fileExtent } from '../src/osm.js';
 import { createProjection } from '../src/geo.js';
 import { buildNetwork } from '../src/network.js';
 import { generate, DEFAULTS, networkJSON } from '../src/generator.js';
@@ -581,5 +581,20 @@ function trafficChecks(c, out) {
   check(Math.abs(s.azimuth % 360) < 0.5 && Math.abs(t.rise - 3.97) < 0.1 && sunTimes(78, d) === null, 'sun south / polar');
   check(presetHour('dusk', 48.14, d) > 19 && presetHour('dawn', 48.14, d) < 5, 'preset hours');
 }
+// Default start map: the square that covers a file's full <bounds> (or all nodes without bounds).
+{
+  const wo = fileExtent(readFileSync(fx('West-Oakland.osm'), 'utf8'));
+  const proj = createProjection(wo.lat, wo.lon);
+  const ne = proj.forward(37.80914, -122.29825), sw = proj.forward(37.80615, -122.30258);
+  check(Math.abs(wo.lat - 37.807645) < 1e-6 && Math.abs(wo.lon + 122.300415) < 1e-6, `file extent centre ${wo.lat}, ${wo.lon}`);
+  check(wo.half >= Math.max(ne.x, ne.y, -sw.x, -sw.y) && wo.half < Math.max(ne.x, ne.y) + 10, `file extent covers the bounds: half ${wo.half}, corner ${ne.x.toFixed(1)}, ${ne.y.toFixed(1)}`);
+  const mo = fileExtent(gunzipSync(readFileSync(fx('monaco.osm.gz'))).toString('utf8'));
+  const P = createProjection(mo.lat, mo.lon);
+  const M = monaco(), streets = M.ways.filter(w => w.tags.highway).flatMap(w => w.nodes).map(id => M.nodes.get(id)).filter(Boolean);
+  const inside = streets.filter(n => { const q = P.forward(n.lat, n.lon); return Math.max(Math.abs(q.x), Math.abs(q.y)) <= mo.half; }).length;
+  check(mo.half > 500 && mo.half < 3000 && inside / streets.length > 0.98, `file extent without bounds: half ${mo.half}, ${(100 * inside / streets.length).toFixed(1)} % of street nodes inside`);
+  console.log(`file extent: West Oakland ${2 * wo.half} m square, Monaco (no bounds) ${2 * mo.half} m square`);
+}
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

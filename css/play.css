@@ -30,6 +30,8 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #101215; col
 #start a { color: var(--accent); }
 #start-form { display: flex; gap: 8px; }
 #start-form input { flex: 1; }
+#defaultMap { align-items: center; gap: 12px; }
+#defaultMap button { padding: 9px 18px; }
 .row { display: flex; gap: 14px; align-items: end; flex-wrap: wrap; }
 label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 13px; }
 label.check { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); font-size: 14px; min-height: 36px; }

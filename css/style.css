@@ -18,6 +18,7 @@ body { display: grid; grid-template-columns: 340px 1fr; background: var(--bg); c
 #panel { overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line); padding: 16px 16px 24px; display: flex; flex-direction: column; gap: 12px; }
 header h1 { font-size: 20px; line-height: 1.1; margin: 0 0 4px; font-weight: 650; letter-spacing: -0.01em; }
 header p { margin: 0; color: var(--muted); }
+header p.playlink { margin-top: 6px; font-weight: 600; }
 
 label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 13px; }
 label.check.sub { margin: -4px 0 0 24px; font-size: 13px; color: var(--muted); }

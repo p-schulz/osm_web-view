@@ -10,7 +10,7 @@ import { TrafficView } from '../traffic/view.js';
 import { WorldGrid } from './world.js';
 import { Player, obbPush } from './player.js';
 import { geocode, parseLatLon } from '../geocode.js';
-import { fetchOverpass, parseOSMText } from '../osm.js';
+import { fetchOverpass, parseOSMText, readBytes, fileExtent } from '../osm.js';
 import { createProjection, bboxAround } from '../geo.js';
 import { loadTerrain, HeightGrid } from '../terrain.js';
 import { readInput } from '../bundle.js';
@@ -225,6 +225,56 @@ function dataExtent(data) {
   const proj = createProjection(lat, lon);
   const d = lats.map((la, i) => { const p = proj.forward(la, lons[i]); return Math.max(Math.abs(p.x), Math.abs(p.y)); }).sort((x, y) => x - y);
   return { lat, lon, need: d[Math.floor(d.length * 0.95)] ?? 300 };
+}
+
+// ---------- default map ----------
+// An OpenStreetMap export shipped with the site, played over its full <bounds> with terrain.
+// Classic mode follows the start-screen checkbox, which is on by default.
+const DEFAULT_MAP = { url: 'osm-files/map.osm', name: 'Tübingen', countryCode: 'de' };
+
+async function probeDefaultMap() {
+  try {
+    const r = await fetch(DEFAULT_MAP.url, { method: 'HEAD', cache: 'no-cache' });
+    if (!r.ok) return false;
+    const n = +r.headers.get('content-length');
+    $('defaultInfo').textContent = `OpenStreetMap export, full extent${n > 0 ? ` · ${(n / 1048576).toFixed(1)} MB` : ''}`;
+    $('defaultMap').hidden = false;
+    return true;
+  } catch { return false; }
+}
+
+async function playDefault() {
+  const btn = $('btn-default');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const label = `Loading ${DEFAULT_MAP.name}`;
+    setStatus(`${label} ...`);
+    const res = await fetch(DEFAULT_MAP.url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const bytes = await readBytes(res, n => setStatus(`${label} ... ${(n / 1048576).toFixed(1)} MB`));
+    const input = await readInput(bytes.buffer);
+    if (input.kind !== 'text') throw new Error('expected an OSM file');
+    const { lat, lon, half } = fileExtent(input.text);
+    if (half > 2500) setStatus(`${DEFAULT_MAP.name}: ${(2 * half / 1000).toFixed(1)} km across. This takes a while and a lot of memory ...`);
+    let terrain = null;
+    if ($('terrain').checked) {
+      try { terrain = await loadTerrain(createProjection(lat, lon), half, { onStatus: m => setStatus(m) }); }
+      catch (err) { setStatus(`Terrain unavailable (${err.message}), flat ground.`); }
+    }
+    await buildWorld({ raw: input.text, hasBuildings: false, opts: { ...DEFAULTS, lat, lon, half, countryCode: DEFAULT_MAP.countryCode }, terrain });
+  } catch (err) {
+    setStatus(`Could not load ${DEFAULT_MAP.name}: ${err.message}`, 'error');
+  } finally { btn.disabled = false; }
+}
+
+$('btn-default').addEventListener('click', playDefault);
+if (!location.hash.includes('handoff')) {
+  probeDefaultMap().then(ok => {
+    if (!ok) return;
+    if (location.hash === '#play') playDefault();
+    else $('btn-default').focus();
+  });
 }
 
 // ---------- input ----------

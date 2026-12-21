@@ -8,6 +8,7 @@ export const OVERPASS_ENDPOINTS = [
 ];
 
 import { PLACE_RE } from './districts.js';
+import { createProjection } from './geo.js';
 
 export const RAIL_RE = '^(rail|light_rail|tram|subway|narrow_gauge|monorail|funicular|preserved)$';
 
@@ -100,6 +101,12 @@ export async function fetchOverpass(bbox, { endpoints = OVERPASS_ENDPOINTS, sign
 
 async function readWithProgress(res, onBytes) {
   if (!res.body?.getReader) return res.text();
+  return new TextDecoder().decode(await readBytes(res, onBytes));
+}
+
+// Response body as bytes, reporting the running byte count.
+export async function readBytes(res, onBytes) {
+  if (!res.body?.getReader) return new Uint8Array(await res.arrayBuffer());
   const reader = res.body.getReader();
   const chunks = [];
   let n = 0;
@@ -113,7 +120,7 @@ async function readWithProgress(res, onBytes) {
   const all = new Uint8Array(n);
   let o = 0;
   for (const c of chunks) { all.set(c, o); o += c.length; }
-  return new TextDecoder().decode(all);
+  return all;
 }
 
 // Unified in-memory model: nodes Map<id, {lat, lon, tags?}>, ways [{id, nodes, tags}].
@@ -187,4 +194,35 @@ export function parseOSMText(text) {
   if (t[0] === '{') return parseOverpassJSON(JSON.parse(t));
   if (t[0] === '<') return parseOSMXML(t);
   throw new Error('Unrecognised file: expected OSM XML or Overpass JSON');
+}
+
+// Centre and half extent (m) of the square that covers the file's <bounds>. Without bounds,
+// the box of street, rail and building nodes, trimmed by 0.5 % per side against stray members.
+export function fileExtent(text) {
+  let b = null;
+  const m = /<bounds\b[^>]*>/.exec(text.slice(0, 16384));
+  if (m) {
+    const v = k => parseFloat(new RegExp(`\\b${k}\\s*=\\s*["']([-+\\d.eE]+)`).exec(m[0])?.[1]);
+    b = { south: v('minlat'), west: v('minlon'), north: v('maxlat'), east: v('maxlon') };
+    if (!(b.north > b.south && b.east > b.west)) b = null;
+  }
+  if (!b) {
+    const data = parseOSMText(text), ids = new Set();
+    for (const w of data.ways) if (w.tags.highway || w.tags.railway || w.tags.building) for (const id of w.nodes) ids.add(id);
+    const lats = [], lons = [];
+    for (const id of ids) { const n = data.nodes.get(id); if (n) { lats.push(n.lat); lons.push(n.lon); } }
+    if (!lats.length) for (const n of data.nodes.values()) { lats.push(n.lat); lons.push(n.lon); }
+    if (!lats.length) throw new Error('No nodes found');
+    lats.sort((x, y) => x - y); lons.sort((x, y) => x - y);
+    const lo = Math.floor(lats.length * 0.005), hi = lats.length - 1 - lo;
+    b = { south: lats[lo], west: lons[lo], north: lats[hi], east: lons[hi] };
+  }
+  const lat = (b.south + b.north) / 2, lon = (b.west + b.east) / 2;
+  const proj = createProjection(lat, lon);
+  let need = 0;
+  for (const [la, lo] of [[b.south, b.west], [b.south, b.east], [b.north, b.west], [b.north, b.east]]) {
+    const p = proj.forward(la, lo);
+    need = Math.max(need, Math.abs(p.x), Math.abs(p.y));
+  }
+  return { lat, lon, half: Math.max(100, Math.ceil(need / 10) * 10), bounds: b };
 }

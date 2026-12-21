@@ -40,9 +40,13 @@
 <section id="start">
   <h1>Free roam</h1>
   <p>Walk around the generated streets, take over a vehicle from the traffic and drive it, seen from above. A phone booth at the start hands out jobs.</p>
+  <div id="defaultMap" class="row" hidden>
+    <button id="btn-default" type="button" class="primary">Play Tübingen</button>
+    <span id="defaultInfo" class="small">OpenStreetMap export, full extent</span>
+  </div>
   <form id="start-form" autocomplete="off">
     <input id="q" type="search" placeholder="Search a place, or enter lat, lon" aria-label="Location search" required>
-    <button type="submit" class="primary">Play here</button>
+    <button type="submit">Play here</button>
   </form>
   <div class="row">
     <label>Extent
@@ -60,7 +64,7 @@
       <select id="startWeather"><option value="clear" selected>Clear</option><option value="fog">Fog</option><option value="rain">Rain</option><option value="storm">Heavy rain</option></select>
     </label>
     <label class="check"><input type="checkbox" id="startRetro"> Retro pixel style</label>
-    <label class="check" title="Heat, police, a pistol and a parked tank (K in the game)"><input type="checkbox" id="startClassic"> Classic mode</label>
+    <label class="check" title="Heat, police, a pistol and a parked tank (K in the game)"><input type="checkbox" id="startClassic" checked> Classic mode</label>
     <label class="check" title="Sun shadows from buildings, trees and vehicles (O in the game)"><input type="checkbox" id="startShadows" checked> Shadows</label>
     <label class="button file">Load bundle or OSM file<input id="file" type="file" accept=".osm,.xml,.json,.gz,application/json,application/gzip,text/xml"></label>
   </div>
