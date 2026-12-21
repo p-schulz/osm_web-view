@@ -59,6 +59,9 @@ function banner(title, sub = '', kind = '') {
   bannerTimer2 = setTimeout(() => (b.hidden = true), Math.max(2600, sub.length * 60));
 }
 
+// Tile size for chunked meshes (?chunk=0 draws whole meshes, for comparison).
+const CHUNK = (() => { const q = new URLSearchParams(location.search).get('chunk'); return q != null && Number.isFinite(+q) ? +q : 160; })();
+
 // ---------- touch ----------
 // On phones and tablets: stick and buttons (see touch.js), shadows off by default and a
 // lower pixel ratio. A touch on a desktop with a touch screen turns them on too.
@@ -98,6 +101,8 @@ function start(result, opts, traffic) {
   game.result = result;
   game.half = opts.half;
   game.leftHand = !!result.traffic?.leftHand;
+  // Tiles of CHUNK metres: only those near the camera and the sun's shadow box are drawn.
+  viewer.setChunking(opts.half > CHUNK ? CHUNK : 0);
   viewer.setResult(result, opts.half);
   viewer.setColorMode(game.semantic ? 'semantic' : 'realistic');
   // Sun shadows around the player (buildings, trees, vehicles); O switches them off.
@@ -527,6 +532,9 @@ function updateCamera(dt) {
     cam.position.set(tx, p.h + game.camH, -ty + 0.01);
   }
   cam.lookAt(camTarget);
+  // Traffic and people are drawn only around the view (and a margin for their shadows).
+  const hh = game.camH * Math.tan((cam.fov * Math.PI) / 360), r = Math.hypot(hh, hh * cam.aspect) * (game.tilt ? 2 : 1) + 25;
+  tview.setCull({ x: tx, y: ty, r });
 }
 
 let hudAt = 0;

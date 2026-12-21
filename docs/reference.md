@@ -663,6 +663,16 @@ It is an original mode with genre mechanics (top-down camera, walking, taking ov
 phone jobs, heat and police). It uses no names, characters, text, art or assets from any
 existing game.
 
+**Drawing only what is near.** Free roam splits every generated mesh into 160 m tiles by
+triangle centre; the pieces share the mesh's vertex buffers, so this costs one index buffer
+per piece and no extra geometry. Each frame a tile is drawn when its box meets the camera's
+view, or the sun's shadow square around the player stretched toward the sun as far as the
+tallest caster's shadow reaches (at most 400 m). Vehicles, people and signal lamps are drawn
+within the view radius plus 25 m. On the Stuttgart map (1.9 km square, 1.95 M triangles) this
+takes a frame from 4.5 M triangles to about 0.15–0.2 M with shadows and 0.08 M without.
+`play.html?chunk=0` draws whole meshes for comparison; `?chunk=N` sets the tile size. The
+generator page keeps whole meshes for its overview, picking and exports.
+
 ## Time of day and weather
 
 ![Morning, noon, evening and night](time-of-day.jpg)

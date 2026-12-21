@@ -221,9 +221,13 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   const sh = () => play.evaluate(() => ({ on: window.__viewer.renderer.shadowMap.enabled && window.__viewer.sun.castShadow, R: window.__viewer.shadowFollow?.R ?? 0 }));
   const sh0 = await sh();
   await play.keyboard.press('KeyO'); const sh1 = await sh();
+  // Chunked meshes: without shadows only the tiles around the view are drawn.
+  await play.waitForTimeout(300);
+  const ck = await play.evaluate(() => { const v = window.__viewer; return { tiles: v.tiles.length, drawn: v.tilesDrawn, tris: v.renderer.info.render.triangles }; });
+  ok(ck.tiles >= 9 && ck.drawn >= 1 && ck.drawn < ck.tiles, `tile culling ${JSON.stringify(ck)}`);
   await play.keyboard.press('KeyO'); const sh2 = await sh();
   ok(sh0.on && sh0.R >= 60 && !sh1.on && sh2.on && sh2.R >= 60, `free-roam shadows ${JSON.stringify([sh0, sh1, sh2])}`);
-  console.log(`free roam: walked ${Math.hypot(p1.x - p0.x, p1.y - p0.y).toFixed(1)} m, drove at ${(p2.speed * 3.6).toFixed(0)} km/h, parked ${p3.parked}, took over 1 of ${curb?.n} curb-parked cars`);
+  console.log(`free roam: walked ${Math.hypot(p1.x - p0.x, p1.y - p0.y).toFixed(1)} m, drove at ${(p2.speed * 3.6).toFixed(0)} km/h, parked ${p3.parked}, took over 1 of ${curb?.n} curb-parked cars; ${ck.drawn} of ${ck.tiles} tiles drawn`);
 
   // Phone booth: answer the ringing phone, run the courier job's steps, get paid.
   await play.evaluate(() => { const p = window.__game.player; p.vx = p.vy = 0; });

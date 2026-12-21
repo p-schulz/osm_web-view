@@ -47,6 +47,8 @@ export class Viewer {
     this.scene.add(this.root);
     this.groups = new Map();
     this.meshes = [];
+    this.chunk = 0;          // tile size in metres for chunked meshes (free roam); 0: whole meshes
+    this.tiles = [];         // chunked: [{ box, members: [THREE.Group], vis }]
     this.features = [];
     this.colorMode = 'realistic';
     this.wireframe = false;
@@ -92,6 +94,7 @@ export class Viewer {
       if (fan?.map) fan.map.rotation -= dt * 7;
       this.onTick?.();
       this.step(dt);
+      this.cullTiles();
       if (this.retro) this.retro.render(r, this.scene, this.camera);
       else r.render(this.scene, this.camera);
       this.onFrame?.();
@@ -123,7 +126,105 @@ export class Viewer {
     this.root.clear();
     this.groups.clear();
     this.meshes = [];
+    this.tiles = [];
     this.clearHighlight();
+  }
+
+  // Chunked meshes (free roam): every mesh is split into square tiles of `size` metres by
+  // triangle centre. The pieces share the mesh's vertex buffers (one index buffer each), and
+  // each frame whole tiles are switched off when they are outside both the camera's view and
+  // the sun's shadow box, so only what is near gets drawn. Takes effect on the next setResult.
+  setChunking(size) { this.chunk = Math.max(0, size || 0); }
+
+  cullTiles() {
+    if (!this.tiles.length) return;
+    const cam = this.camera, f = this._cf ??= new THREE.Frustum(), m4 = this._cm ??= new THREE.Matrix4();
+    cam.updateMatrixWorld();
+    f.setFromProjectionMatrix(m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    // Shadow casters: tiles over the shadow square around the focus, stretched toward the sun
+    // as far as the tallest caster's shadow reaches (capped at 400 m for a low sun).
+    let sb = null;
+    const d = this.light?.dir;
+    if (this.renderer.shadowMap.enabled && this.sun.castShadow && this.shadowFollow && d) {
+      const R = this.shadowFollow.R, c = this.focus ?? this.controls.target;
+      const hl = Math.hypot(d.x, d.z) || 1, tanE = Math.max(0.02, d.y / hl);
+      const L = Math.min(400, this.casterHeight / tanE), sx = (d.x / hl) * L, sz = (d.z / hl) * L;
+      sb = this._sb ??= {};
+      sb.x0 = c.x - R + Math.min(0, sx); sb.x1 = c.x + R + Math.max(0, sx);
+      sb.z0 = c.z - R + Math.min(0, sz); sb.z1 = c.z + R + Math.max(0, sz);
+    } else if (this.renderer.shadowMap.enabled && this.sun.castShadow) sb = 'all';
+    let n = 0;
+    for (const t of this.tiles) {
+      const B = t.box;
+      const v = f.intersectsBox(B) || (sb === 'all' || (!!sb && B.min.x <= sb.x1 && B.max.x >= sb.x0 && B.min.z <= sb.z1 && B.max.z >= sb.z0));
+      if (v) n++;
+      if (v === t.vis) continue;
+      t.vis = v;
+      for (const g of t.members) g.visible = v;
+    }
+    this.tilesDrawn = n;
+  }
+
+  groupFor(name) {
+    let grp = this.groups.get(name);
+    if (!grp) {
+      grp = new THREE.Group();
+      grp.name = name;
+      this.groups.set(name, grp);
+      this.root.add(grp);
+    }
+    return grp;
+  }
+
+  addChunked(m, geo, mat, half) {
+    const S = this.chunk, nT = Math.max(1, Math.ceil((2 * half) / S));
+    const P = m.positions, I = m.indices, nTri = I.length / 3;
+    const tileOf = new Int32Array(nTri), count = new Int32Array(nT * nT);
+    for (let t = 0; t < nTri; t++) {
+      const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3;
+      const cx = (P[a] + P[b] + P[c]) / 3, cz = (P[a + 2] + P[b + 2] + P[c + 2]) / 3;
+      const tx = Math.min(nT - 1, Math.max(0, Math.floor((cx + half) / S)));
+      const tz = Math.min(nT - 1, Math.max(0, Math.floor((cz + half) / S)));
+      const k = tz * nT + tx;
+      tileOf[t] = k; count[k]++;
+    }
+    const attrs = geo.attributes, grp = this.groupFor(m.group), tf = m.triFeature;
+    const idx = new Map(), fill = new Int32Array(nT * nT);
+    for (let k = 0; k < count.length; k++) if (count[k]) idx.set(k, { I: new I.constructor(count[k] * 3), tf: tf ? new tf.constructor(count[k]) : null });
+    for (let t = 0; t < nTri; t++) {
+      const k = tileOf[t], o = idx.get(k), j = fill[k]++;
+      o.I[j * 3] = I[t * 3]; o.I[j * 3 + 1] = I[t * 3 + 1]; o.I[j * 3 + 2] = I[t * 3 + 2];
+      if (o.tf) o.tf[j] = tf[t];
+    }
+    for (const [k, o] of idx) {
+      const g = new THREE.BufferGeometry();
+      for (const name of ['position', 'normal', 'uv']) g.setAttribute(name, attrs[name]);
+      g.setIndex(new THREE.BufferAttribute(o.I, 1));
+      const box = g.boundingBox = new THREE.Box3();
+      for (let j = 0; j < o.I.length; j++) { const v = o.I[j] * 3; box.expandByPoint(this._v.set(P[v], P[v + 1], P[v + 2])); }
+      g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+      const mesh = new THREE.Mesh(g, mat);
+      mesh.name = `${m.group}__${m.material}__t${k}`;
+      mesh.userData = { group: m.group, material: m.material, triFeature: o.tf, tile: k };
+      mesh.receiveShadow = true;
+      mesh.castShadow = CASTERS.has(m.group);
+      mesh.matrixAutoUpdate = false;
+      let T = this.tiles[k];
+      if (!T) T = this.tiles[k] = { box: new THREE.Box3(), members: [], vis: true, byGroup: new Map(), top: -Infinity };
+      T.box.union(box);
+      if (CASTERS.has(m.group)) T.top = Math.max(T.top, box.max.y);
+      let tg = T.byGroup.get(m.group);
+      if (!tg) {
+        tg = new THREE.Group();
+        tg.name = `${m.group}__t${k}`;
+        tg.matrixAutoUpdate = false;
+        T.byGroup.set(m.group, tg);
+        T.members.push(tg);
+        grp.add(tg);
+      }
+      tg.add(mesh);
+      this.meshes.push(mesh);
+    }
   }
 
   setResult(result, half) {
@@ -131,28 +232,28 @@ export class Viewer {
     this.clear();
     this.features = result.features;
     this.half = half;
+    this._v ??= new THREE.Vector3();
     for (const m of result.meshes) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
       g.setAttribute('uv', new THREE.BufferAttribute(m.uvs, 2));
       g.setIndex(new THREE.BufferAttribute(m.indices, 1));
       g.computeVertexNormals();
+      const mat = this.material(m.group, m.material);
+      if (this.chunk > 0) { this.addChunked(m, g, mat, half); continue; }
       g.computeBoundingSphere();
-      const mesh = new THREE.Mesh(g, this.material(m.group, m.material));
+      const mesh = new THREE.Mesh(g, mat);
       mesh.name = `${m.group}__${m.material}`;
       mesh.userData = { group: m.group, material: m.material, triFeature: m.triFeature };
       mesh.receiveShadow = true;
       mesh.castShadow = CASTERS.has(m.group);
-      let grp = this.groups.get(m.group);
-      if (!grp) {
-        grp = new THREE.Group();
-        grp.name = m.group;
-        this.groups.set(m.group, grp);
-        this.root.add(grp);
-      }
-      grp.add(mesh);
+      this.groupFor(m.group).add(mesh);
       this.meshes.push(mesh);
     }
+    this.tiles = this.tiles.filter(Boolean);
+    // Tallest caster above its tile's lowest point (for the shadow reach), 15..120 m.
+    this.casterHeight = 15;
+    for (const t of this.tiles) { this.casterHeight = Math.max(this.casterHeight, Math.min(120, t.top - t.box.min.y)); delete t.byGroup; }
     this.setShadowFollow(this.shadowFollow?.R ?? 0);
     this.camera.far = Math.max(5000, half * 10);
     this.camera.updateProjectionMatrix();

@@ -103,7 +103,7 @@ export class TrafficView {
     this.semantic = false;
     const box = new THREE.BoxGeometry(1, 1, 1);
     const wheel = new THREE.CylinderGeometry(0.5, 0.5, 1, 14).rotateX(Math.PI / 2);
-    const head = new THREE.SphereGeometry(0.5, 12, 8);
+    const head = new THREE.SphereGeometry(0.5, 8, 6);     // a few pixels from above; 80 triangles
     this.geo = { box, wheel, head };
     this.mats = {
       paint: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.35 }),
@@ -236,6 +236,15 @@ export class TrafficView {
     this.mats.beam.opacity = Math.min(1, f * 0.85);
   }
 
+  // Free roam: draw only agents within r metres of (x, y) (map frame); null draws all.
+  setCull(c) { this.cull = c ? { x: c.x, y: c.y, r2: c.r * c.r } : null; }
+  near(x, y, pad = 0) {
+    const C = this.cull;
+    if (!C) return true;
+    const dx = x - C.x, dy = y - C.y, r = Math.sqrt(C.r2) + pad;
+    return dx * dx + dy * dy <= r * r;
+  }
+
   // extra: {vehicles, peds} drawn like simulated agents (player, parked cars).
   update(sim, alpha, extra = null) {
     const P = this.pools;
@@ -278,6 +287,7 @@ export class TrafficView {
     const P = this.pools, c = this._c, white = this._c2.set(0xffffff);
     const flick = performance.now() / 1000 * 3.5;
     for (const v of list) {
+      if (this.cull && !this.near(v.x, v.y, v.L)) continue;
       v._parts ??= vehicleParts(v);
       const wear = v.wreck ? [2, 1] : (v._wear ??= wearOf(v));
       const pitch = v.ppitch + (v.pitch - v.ppitch) * alpha;
@@ -319,6 +329,7 @@ export class TrafficView {
     const m = this._m, q = this._q, e = new THREE.Euler(), pos = this._p, sc = this._s;
     const local = new THREE.Matrix4();
     for (const p of list) {
+      if (this.cull && !this.near(p.x, p.y)) continue;
       const k = p.size;
       // A knocked-down pedestrian (fall 0..1) tips over forward and lies flat.
       const base = this.basis(p, alpha, p.pyaw, p.yaw, p.fall ? -p.fall * Math.PI / 2 : 0, p.scale * k).clone();
@@ -369,6 +380,7 @@ export class TrafficView {
   drawLamps(sim) {
     const P = this.pools, c = this._c, m = this._m, q = this._q.identity(), pos = this._p, sc = this._s;
     this.heads.forEach((h, i) => {
+      if (this.cull && this.lampPos[i].length && !this.near(this.lampPos[i][0][0], -this.lampPos[i][0][2], 2)) return;
       const st = sim.headState(h);
       const lit = h.ped ? [st === 0 ? LAMP.r : null, st === 2 ? LAMP.g : null]
         : [st === 0 || st === 1 ? LAMP.r : null, st === 1 || st === 3 ? LAMP.a : null, st === 2 ? LAMP.g : null];
