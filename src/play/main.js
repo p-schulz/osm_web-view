@@ -44,7 +44,7 @@ const game = {
   result: null, world: null, sim: null, player: null, parked: [], leftHand: false,
   half: 300, camH: 40, zoom: 1, tilt: false, paused: false, semantic: false, running: false,
   minimap: null, mapScale: 1, last: performance.now(), time: 'day', retro: false, view: null, weatherName: 'clear',
-  money: 0, jobs: null, classic: null, nav: null, fx: null, fading: [], fallen: [], knocked: 0, classicStart: false, shadows: true, touch: false, trafficR: 250, controls: 'standard',
+  money: 0, jobs: null, classic: null, nav: null, fx: null, fading: [], fallen: [], knocked: 0, coasting: [], classicStart: false, shadows: true, touch: false, trafficR: 250, controls: 'standard',
 };
 window.__game = game;   // for automated tests
 window.__viewer = viewer;
@@ -654,18 +654,49 @@ function toggleVehicle() {
     const fromTraffic = !game.parked.includes(v);
     if (!fromTraffic) game.parked.splice(game.parked.indexOf(v), 1);
     else game.sim.removeVehicle(v);
+    game.coasting = game.coasting.filter(c => c.car !== v);       // still rolling: take it over moving
     v.out = 0; v.brake = 0; v.lightsOff = false; v.used = true;
     p.enter(v);
     if (v.type !== 'tank') flash(`Driving a ${v.police ? 'police car' : v.type}.`);
     game.classic?.entered(v, fromTraffic);
   } else {
-    if (p.speed > 4) { flash('Slow down to get out.'); return; }
+    // At any speed: above BAIL_V you jump out and the car rolls on by itself (see coast()).
+    const vx = p.vx, vy = p.vy, sp = p.speed;
     const car = p.exit(game.leftHand);
     if (!car) { flash('No room to get out here.'); return; }
     car.lightsOff = true;
     car.curb = false;
     car.loose = car.type !== 'tank';
     game.parked.push(car);
+    if (sp > BAIL_V) {
+      const drv = new Player(game.world, car.x, car.y, car.yaw);
+      drv.enter(car);
+      drv.h = car.h; drv.vx = vx; drv.vy = vy;
+      game.coasting.push({ drv, car });
+      // Hitting the road hurts in classic mode above about 30 km/h.
+      if (game.classic?.on && sp > 8) game.classic.hurtPlayer((sp - 8) * 2.5);
+    }
+  }
+}
+// Cars left at speed: they roll on with no one at the wheel (engine braking and drag), hit what
+// is in the way (other vehicles in classic mode, posts, people) and stop.
+const BAIL_V = 4;
+function coast(dt) {
+  const C = game.classic, sim = game.sim;
+  for (let i = game.coasting.length - 1; i >= 0; i--) {
+    const { drv, car } = game.coasting[i];
+    if (!game.parked.includes(car) || car.wreck) { game.coasting.splice(i, 1); continue; }
+    const steps = Math.ceil(dt / 0.02);
+    for (let k = 0; k < steps; k++) drv.update(dt / steps, NO_KEYS, boxesNear(car.x, car.y, 25, car));
+    car.brake = 0;
+    // What it hit: other vehicles take damage in classic mode; people in its way are run over.
+    if (C?.on) for (const im of drv.impacts) if (im.ref && !im.ref.rail && im.speed > 4) C.damage(im.ref, Math.max(0, im.speed - 4) * 7, 'impact');
+    drv.impacts.length = 0;
+    if (sim && drv.speed > 4) for (const q of [...sim.peds]) {
+      if (Math.abs(q.x - car.x) > 6 || Math.abs(q.y - car.y) > 6 || q.seat) continue;
+      if (distToVehicle(q.x + (q.ox ?? 0), q.y + (q.oy ?? 0), car) < 0.25) C?.knockdown(q, q.x - drv.vx, q.y - drv.vy, false, drv.speed / 7);
+    }
+    if (drv.speed < 0.2) { car.v = 0; game.coasting.splice(i, 1); }
   }
 }
 
@@ -768,6 +799,7 @@ viewer.onTick = () => {
     }
   }
   for (let i = 0; i < steps; i++) p.update(dt / steps, C.frozen ? NO_KEYS : input, others);
+  coast(dt);
   if (sim) {
     sim.external = [p.obstacle(), ...game.parked.filter(v => !v.curb).map(asBox), ...C.police.map(u => asBox(u.car))];
     if (!game.paused) sim.step(dt);
@@ -882,7 +914,7 @@ function updateHud() {
   if (p.mode === 'car') {
     $('mode').textContent = `Driving · ${p.car.police ? 'police car' : p.car.type}`;
     $('speed').innerHTML = `${Math.round(p.speed * 3.6)}<small>km/h</small>`;
-    if (game.touch) touch.sync({ mode: 'car', action: 'Exit', ready: p.speed <= 4, classic: C.on, tank: p.car.type === 'tank' });
+    if (game.touch) touch.sync({ mode: 'car', action: 'Exit', ready: true, classic: C.on, tank: p.car.type === 'tank' });
   } else {
     $('mode').textContent = 'On foot';
     $('speed').innerHTML = '';

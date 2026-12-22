@@ -441,6 +441,40 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   await def.keyboard.press('u');
   const goreOff = await def.evaluate(() => ({ on: window.__game.blood, shown: window.__game.gore.pools.mesh.visible, stored: localStorage.getItem('osmBlood') }));
   ok(gore.on && gore.pools === 1 && gore.splats >= 2 && gore.stored === '1' && !goreOff.on && !goreOff.shown && goreOff.stored === '0', `blood toggle ${JSON.stringify([gore, goreOff])}`);
+  // Getting out at speed: you jump out beside the car, which rolls on by itself and stops.
+  const bail = await def.evaluate(async () => {
+    const g = window.__game, p = g.player, W = g.world;
+    const car = g.parked.find(c => c.starter) ?? g.parked.find(c => c.curb);
+    if (p.mode === 'car') return { skipped: 'already driving' };
+    // A straight stretch of lane, clear for 40 m.
+    let spot = null;
+    for (const L of g.sim.P) {
+      if (L.kind !== 'lane' || L.len < 60) continue;
+      const F = L.pts, ax = F[0], ay = F[1], bx = F[3], by = F[4], d = Math.hypot(bx - ax, by - ay);
+      if (d < 45) continue;
+      const yaw = Math.atan2(by - ay, bx - ax), h = W.height(ax, ay, F[2], 0.6);
+      let clear = true;
+      for (let k = 0; k <= 40 && clear; k += 2) clear = !W.carBlocked(ax + Math.cos(yaw) * k, ay + Math.sin(yaw) * k, yaw, car.L, car.W, h, car.H ?? 2, []);
+      if (clear) { spot = { x: ax, y: ay, h, yaw }; break; }
+    }
+    if (!spot) return { skipped: 'no clear lane' };
+    g.paused = true;                                     // no traffic in the way
+    g.parked.splice(g.parked.indexOf(car), 1);
+    Object.assign(car, { x: spot.x, y: spot.y, h: spot.h, yaw: spot.yaw });
+    p.enter(car);
+    p.vx = Math.cos(spot.yaw) * 12; p.vy = Math.sin(spot.yaw) * 12;
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' }));
+    const out = { mode: p.mode, coasting: g.coasting.length, from: [car.x, car.y] };
+    await new Promise(r => setTimeout(r, 600));
+    out.rolling = +(g.coasting[0]?.drv.speed ?? 0).toFixed(1);
+    for (let i = 0; i < 100 && g.coasting.length; i++) await new Promise(r => setTimeout(r, 200));
+    out.stopped = g.coasting.length === 0;
+    out.rolled = +Math.hypot(car.x - out.from[0], car.y - out.from[1]).toFixed(1);
+    g.paused = false;
+    return out;
+  });
+  ok(bail.skipped || (bail.mode === 'foot' && bail.coasting === 1 && bail.rolling > 3 && bail.stopped && bail.rolled > 8), `bail out at speed ${JSON.stringify(bail)}`);
+  console.log(`bail out: at 43 km/h on foot at once, the car rolled ${bail.rolled} m on its own and stopped ${bail.stopped}${bail.skipped ? ' (skipped: ' + bail.skipped + ')' : ''}`);
   // Classic mode at the start: a banner says where the tank is and the edge arrow points there;
   // the key help fades out after 15 s.
   // No hint or control boxes: the key help, the message box and the hint line are gone; the

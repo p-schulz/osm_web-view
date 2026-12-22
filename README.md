@@ -92,7 +92,7 @@ start screen.
 | Mouse, click | aim (the character faces the crosshair), fire; the tank's turret follows |
 | Shift | run |
 | Space | jump / handbrake |
-| E | enter or leave a vehicle, answer the phone |
+| E | enter or leave a vehicle (at any speed: the car rolls on), answer the phone |
 | K | classic mode |
 | Q | fire (classic mode) |
 | Z / X | turn the tank turret (turn and walk) |

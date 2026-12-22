@@ -605,7 +605,7 @@ place search and bundle/OSM file loading.
 | A / D or ← / → | turn / steer |
 | Shift | run |
 | Space | on foot: jump; driving: handbrake (drifts) |
-| E (or F, Enter) | take over the nearest vehicle within about 2 m / get out (below 15 km/h) |
+| E (or F, Enter) | take over the nearest vehicle within about 2 m (a rolling one too) / get out, at any speed |
 | O | sun shadows on / off |
 | T | tilted camera |
 | + / − or wheel | zoom |
@@ -646,6 +646,12 @@ place search and bundle/OSM file loading.
   counts as a crash. Head-on it stops. A turn that would swing the body into something is
   refused. Vehicles you leave stay parked. Simulated traffic stops for you and for parked
   vehicles.
+- **Getting out at speed:** possible at any speed. Above 4 m/s (14 km/h) you jump out beside
+  the car and it rolls on with nobody at the wheel: engine braking and drag slow it (from
+  43 km/h it rolls about 30 m), it knocks over posts, runs over people in its way and, in
+  classic mode, damages what it hits. Jump back in while it rolls and you drive on at its
+  speed. In classic mode jumping out above 8 m/s (about 30 km/h) costs 2.5 health per m/s
+  beyond that (about 55 at 100 km/h).
 - **Fright:** gunfire (people within 40 m), someone knocked down or run over (30 m) and
   explosions (60 m) send people running (`TrafficSim.scare`): about three times their walking
   speed for up to 9–14 s, less the further away they were. Walkers heading toward the spot turn
@@ -1240,6 +1246,9 @@ are calm again after 16 s. (e2e): classic-mode shots leave people running.
 Game controller and full screen (e2e, a fake standard gamepad): A starts the default map, the
 left stick walks north, Y takes the car next to you, RT drives it, a key press hands back to
 the keyboard; Alt+Enter enters and leaves full screen and lights the button.
+
+Getting out at speed (e2e): at 43 km/h E puts you on foot at once, and the car rolls on by
+itself for more than 8 m and stops.
 
 Running over poles (Node): at 50 km/h a car takes down a lamp post (losing more than 15 % of
 its speed) and then a sign post, which no longer block; a car creeping into a lamp post is
