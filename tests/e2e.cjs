@@ -441,6 +441,22 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   const tankHint = await def.evaluate(() => { const C = window.__game.classic; return { hint: C.tankHint, tank: !!C.tank, target: C.hintTarget(), keys: !document.querySelector('#keys').hidden }; });
   const keysGone = await def.waitForFunction(() => document.querySelector('#keys').hidden, null, { timeout: 30000 }).then(() => true).catch(() => false);
   ok(tankHint.tank && tankHint.hint > 0 && tankHint.target?.color === 0x9bb06a && tankHint.keys && keysGone, `tank hint and key help ${JSON.stringify({ ...tankHint, keysGone })}`);
+  // A lamp post and a sign post knocked down: they stop blocking, topple as a piece of the scene,
+  // and the lamp's light goes out.
+  const poles = await def.evaluate(async () => {
+    const g = window.__game, v = window.__viewer, K = g.result.objects.knock ?? [];
+    const lamp = K.find(k => k.kind === 'lamp'), sign = K.find(k => k.kind === 'sign');
+    const before = { lamp: lamp && g.world.blocked(lamp.x, lamp.y, lamp.h), sign: sign && g.world.blocked(sign.x, sign.y, sign.h) };
+    for (const k of [lamp, sign]) if (k) g.world.knockNear(k.x, k.y, 0.3, 9);
+    // Toppling takes about a second of game time (slow frames under swiftshader stretch it).
+    for (let i = 0; i < 100 && !(g.fallen.length >= 2 && g.fallen.every(f => f.th > 1)); i++) await new Promise(r => setTimeout(r, 150));
+    return { lamps: K.filter(k => k.kind === 'lamp').length, signs: K.filter(k => k.kind === 'sign').length, before,
+      after: { lamp: lamp && g.world.blocked(lamp.x, lamp.y, lamp.h), sign: sign && g.world.blocked(sign.x, sign.y, sign.h) },
+      knocked: g.knocked, fallen: g.fallen.map(f => ({ parts: f.grp.children.length, th: +f.th.toFixed(2) })), dark: lamp ? !!v.lampDead?.[lamp.lamp] : null };
+  });
+  ok(poles.lamps > 0 && poles.signs > 0 && poles.before.lamp && poles.before.sign && !poles.after.lamp && !poles.after.sign && poles.knocked === 2
+    && poles.fallen.length === 2 && poles.fallen.every(f => f.parts > 0 && f.th > 1) && poles.dark, `poles knocked down ${JSON.stringify(poles)}`);
+  console.log(`poles: ${poles.lamps} lamp posts and ${poles.signs} sign posts can be run over; knocked 2, fallen ${JSON.stringify(poles.fallen)}`);
   const dm = await def.evaluate(() => { const g = window.__game; return { half: g.half, classic: g.classic.on, hud: !document.querySelector('#classicHud').hidden, edges: g.result.stats.roadEdges, cell: g.world.cell, relief: g.result.meshes.some(m => m.group === 'ground') }; });
   ok(/Stuttgart/.test(offer.label) && /full extent/.test(offer.info) && offer.focus === 'btn-default' && offer.terrainOff, `default map offered (terrain off) ${JSON.stringify(offer)}`);
   ok(dm.half === 200 && dm.classic && dm.hud && dm.edges > 10 && dm.cell === 1, `default map over its full bounds, classic mode ${JSON.stringify(dm)}`);
@@ -482,10 +498,13 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
     await ph.waitForTimeout(250);
     await tap('#tUse');
     await ph.waitForTimeout(300);
-    const c = await ph.evaluate(() => ({ mode: window.__game.player.mode, shots: window.__game.classic.stats.shots, use: document.querySelector('#tUse').textContent, fire: !document.querySelector('#tFire').hidden }));
+    await tap('#tTilt');
+    const c = await ph.evaluate(() => ({ tilt: window.__game.tilt, tiltOn: document.querySelector('#tTilt').classList.contains('on'), mode: window.__game.player.mode, shots: window.__game.classic.stats.shots, use: document.querySelector('#tUse').textContent, fire: !document.querySelector('#tFire').hidden }));
     ok(pre.touch && !pre.shadows, `phone: touch controls on, shadows off ${JSON.stringify(pre)}`);
     ok(b.y - a.y > 2 && Math.abs(b.x - a.x) < 1 && Math.abs(b.yaw - Math.PI / 2) < 0.1, `phone: stick up walks north ${JSON.stringify([a, b])}`);
     ok(c.mode === 'car' && c.shots >= 1 && c.use === 'Exit' && c.fire, `phone: fire and enter a car ${JSON.stringify(c)}`);
+    ok(c.tilt && c.tiltOn, `phone: the 3D button tilts the camera ${JSON.stringify(c)}`);
+    await ph.screenshot({ path: path.join(outDir, 'phone-tilt.png') });
     console.log(`touch: walked ${(b.y - a.y).toFixed(1)} m north by stick, ${c.shots} shot, entered a car with Use`);
     await phone.close();
   }

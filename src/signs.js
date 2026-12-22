@@ -76,8 +76,10 @@ const bearing = v => {
   return Number.isFinite(n) && /^-?\d/.test(s) ? n : null;
 };
 
+// Returns the posts as collision circles (x, y, r triples) and as knockable poles (free roam
+// runs them over): { x, y, h, H, kind: 'sign', f }.
 export function emitSigns(ms, net, o, feat, surface, counts, style) {
-  const points = [];
+  const points = [], knock = [];
   const placed = [];
   const lh = !!style.leftHand;
   const road = net.road;
@@ -108,6 +110,7 @@ export function emitSigns(ms, net, o, feat, surface, counts, style) {
         pole.face([{ ...a, h: base - 0.1 }, { ...b, h: base - 0.1 }, { ...b, h: top - 0.02 }, { ...a, h: top - 0.02 }], { x: (a.x + b.x) / 2 - x, y: (a.y + b.y) / 2 - y, h: 0 }, f);
       }
       points.push(x, y, 0.08);
+      knock.push({ x, y, h: base, H: top - base, kind: 'sign', f });
     }
     placed.push({ type, x, y });
     counts.signs++;
@@ -280,7 +283,7 @@ export function emitSigns(ms, net, o, feat, surface, counts, style) {
       if (!near('crossing', r.x, r.y, 6)) sign('crossing', null, r.x, r.y, r.F, f);
     }
   }
-  return points;
+  return { points, knock };
 }
 
 // Convex plate polygon with UVs, wound so that it faces along F.

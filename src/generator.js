@@ -782,8 +782,9 @@ export function generate(net, opts) {
   objects.neon = Float32Array.from([...neon, ...(objects.neon ?? [])]);
   objects.stairs = net.stairs ?? [];
   if (o.signs) {
-    const posts = emitSigns(ms, net, o, feat, top, counts, style);
+    const { points: posts, knock } = emitSigns(ms, net, o, feat, top, counts, style);
     if (posts.length) objects.points = Float32Array.from([...objects.points, ...posts]);
+    objects.knock = [...(objects.knock ?? []), ...knock];
   }
 
   const traffic = o.traffic === false ? null : buildTraffic(net, o, style);

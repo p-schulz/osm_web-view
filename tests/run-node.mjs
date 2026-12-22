@@ -681,6 +681,31 @@ function trafficChecks(c, out) {
   console.log(`car vs objects: between posts ${r.lane.v} m/s at x ${r.lane.x}; post ahead stops at x ${r.post.x}; along a wall at 10° x ${r.wall.x} at ${r.wall.v} m/s; kerb x ${r.kerb.x}; fence x ${r.fence.x}`);
 }
 
+// Running over poles: at speed a lamp post and a sign post go down (they stop blocking, the
+// game is told, the car loses some speed); a car creeping into a lamp post is stopped by it.
+{
+  const sq = (h, x0, y0, s) => ({ positions: new Float32Array([x0, h, -y0, x0 + s, h, -y0, x0 + s, h, -(y0 + s), x0, h, -(y0 + s)]), indices: new Uint32Array([0, 1, 2, 0, 2, 3]) });
+  const ground = { group: 'ground', ...sq(0, -80, -80, 160) };
+  const objects = () => ({ points: Float32Array.of(0, 0, 0.2, 20, 0.3, 0.08), lines: [],
+    knock: [{ x: 0, y: 0, h: 0, H: 6, kind: 'lamp', f: 7, lamp: 0 }, { x: 20, y: 0.3, h: 0, H: 2.6, kind: 'sign', f: 8 }] });
+  const run = (x0, v0, secs) => {
+    const W = new WorldGrid([ground], 80, objects());
+    const pl = new Player(W, x0, 0, 0);
+    pl.enter({ type: 'car', x: x0, y: 0, h: 0, yaw: 0, L: 4.4, W: 1.8, H: 1.5, v: v0 });
+    let vBefore = null, vAfterLamp = null, prev = v0;
+    for (let t = 0; t < secs; t += 1 / 60) {
+      pl.update(1 / 60, { up: true }, []);
+      if (W.fallen.length && vAfterLamp == null) { vAfterLamp = pl.speed; vBefore = prev; }
+      prev = pl.speed;
+    }
+    return { x: +pl.x.toFixed(1), fallen: W.fallen.map(k => k.kind), blocked: W.blocked(0, 0, 0), vBefore: vBefore && +vBefore.toFixed(1), vAfterLamp: vAfterLamp && +vAfterLamp.toFixed(1), crash: pl.impacts.filter(i => i.pole).length };
+  };
+  const fast = run(-30, 14, 4), slow = run(-2.7, 0, 3);
+  check(fast.x > 30 && fast.fallen.join() === 'lamp,sign' && !fast.blocked && fast.vAfterLamp < 0.85 * fast.vBefore && slow.x < -2.3 && slow.fallen.length === 0 && slow.blocked,
+    `running over poles ${JSON.stringify({ fast, slow })}`);
+  console.log(`poles: at 50 km/h down ${fast.fallen.join(' and ')}, ${fast.vBefore} -> ${fast.vAfterLamp} m/s at the lamp; creeping in stops at x ${slow.x}`);
+}
+
 // Weather cycle: states change every 1-3 minutes and the weather eases toward each; snow in
 // winter, none in summer, and at Christmas winter weather only (never rain).
 {

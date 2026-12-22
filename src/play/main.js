@@ -42,7 +42,7 @@ const game = {
   result: null, world: null, sim: null, player: null, parked: [], leftHand: false,
   half: 300, camH: 40, zoom: 1, tilt: false, paused: false, semantic: false, running: false,
   minimap: null, mapScale: 1, last: performance.now(), time: 'day', retro: false, view: null, weatherName: 'clear',
-  money: 0, jobs: null, classic: null, nav: null, fx: null, fading: [], classicStart: false, shadows: true, touch: false, trafficR: 250, controls: 'standard',
+  money: 0, jobs: null, classic: null, nav: null, fx: null, fading: [], fallen: [], knocked: 0, classicStart: false, shadows: true, touch: false, trafficR: 250, controls: 'standard',
 };
 window.__game = game;   // for automated tests
 window.__viewer = viewer;
@@ -185,6 +185,52 @@ function bloodyTyres(dt) {
   }
 }
 
+// ---------- knocked-down poles ----------
+// A lamp post or sign post run over (or blown away): its triangles leave the static meshes and
+// topple as one piece along the hit, slide a little and lie in the street for FALLEN_LIFE s;
+// a lamp goes dark. The pole no longer blocks anything (see WorldGrid.knockDown).
+const FALLEN_LIFE = 120, FALLEN_MAX = 80;
+const _axis = new THREE.Vector3();
+function knockVisual(k) {
+  const lamp = k.kind === 'lamp';
+  const grp = viewer.detachFeature(k.f, k.x, k.y, k.h, lamp ? 2.0 : 1.2);
+  if (lamp) viewer.lampOff(k.lamp);
+  game.knocked = (game.knocked ?? 0) + 1;
+  game.fx.smoke(k.x, k.y, k.h + 0.4, 0.35, 1.2);
+  if (lamp && viewer.night > 0.1) game.fx.flash(k.x, k.y, k.h + k.H, 0.6);
+  if (!grp) return;
+  const sp = Math.max(k.speed, 2), L = Math.hypot(k.vx, k.vy) || 1, dx = k.vx / L, dy = k.vy / L;
+  game.fallen.push({ grp, x: k.x, y: k.y, h: k.h, H: Math.max(1.5, k.H), dx, dy,
+    axis: new THREE.Vector3(-dy, 0, -dx),          // tips toward (dx, dy) about this horizontal axis
+    th: 0, om: Math.min(3.2, (sp / k.H) * 0.9), slide: 0, sv: Math.min(6, sp * 0.3), t: 0, rest: false });
+  while (game.fallen.length > FALLEN_MAX) dropFallen(0);
+}
+function dropFallen(i) {
+  const f = game.fallen[i];
+  viewer.scene.remove(f.grp);
+  f.grp.traverse(o => o.geometry?.dispose());
+  game.fallen.splice(i, 1);
+}
+function updateFallen(dt) {
+  const LIE = Math.PI / 2 - 0.04;
+  for (let i = game.fallen.length - 1; i >= 0; i--) {
+    const f = game.fallen[i];
+    f.t += dt;
+    if (f.t > FALLEN_LIFE) { dropFallen(i); continue; }
+    if (f.rest) continue;
+    // A toppling rod: gravity pulls it over faster the further it leans; it bounces once on the ground.
+    f.om += (14.7 / f.H) * Math.sin(Math.max(f.th, 0.05)) * dt;
+    f.th += f.om * dt;
+    if (f.th >= LIE) { f.th = LIE; f.om = -f.om * 0.25; if (Math.abs(f.om) < 0.35) { f.om = 0; f.rest = f.sv < 0.05; } }
+    f.slide += f.sv * dt;
+    f.sv *= Math.exp(-5 * dt);
+    if (f.sv < 0.05 && f.th >= LIE - 1e-3 && f.om === 0) f.rest = true;
+    const g = game.world.height(f.x + f.dx * f.slide, f.y + f.dy * f.slide, f.h, 0.6);
+    f.grp.position.set(f.x + f.dx * f.slide, (Number.isNaN(g) ? f.h : g) + 0.09 * Math.sin(f.th), -(f.y + f.dy * f.slide));
+    f.grp.quaternion.setFromAxisAngle(_axis.copy(f.axis), f.th);
+  }
+}
+
 // ---------- touch ----------
 // On phones and tablets: stick and buttons (see touch.js), shadows off by default and a
 // lower pixel ratio. A touch on a desktop with a touch screen turns them on too.
@@ -195,6 +241,7 @@ const touch = new TouchControls({
   turret: d => { if (game.classic) game.classic.turret = d; },
   zoom: f => { game.zoom = Math.min(3, Math.max(0.35, game.zoom * f)); },
   map: () => { $('minimap').hidden = !$('minimap').hidden; },
+  tilt: () => (game.tilt = !game.tilt),            // perspective: straight down or tilted (T)
   enabled: () => { game.touch = true; },
 });
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -488,7 +535,7 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'KeyK') setClassic(!game.classic.on);
   else if (e.code === 'KeyO') setShadows(!game.shadows);
   else if (e.code === 'KeyZ' || e.code === 'KeyX') { if (game.classic) game.classic.turret = e.code === 'KeyZ' ? 1 : -1; }
-  else if (e.code === 'KeyT') game.tilt = !game.tilt;
+  else if (e.code === 'KeyT') { game.tilt = !game.tilt; $('tTilt').classList.toggle('on', game.tilt); }
   else if (e.code === 'KeyC') setColours(!game.semantic);
   else if (e.code === 'KeyM') $('minimap').hidden = !$('minimap').hidden;
   else if (e.code === 'KeyP') { game.paused = !game.paused; flash(game.paused ? 'Traffic paused' : 'Traffic running'); }
@@ -689,6 +736,8 @@ viewer.onTick = () => {
     dodge(dt);
   }
   C.update(dt, (x, y, ex) => boxesNear(x, y, 25, ex));
+  for (const k of game.world.fallen.splice(0)) knockVisual(k);
+  updateFallen(dt);
   p.impacts.length = 0;
   p.landed = 0;
   game.jobs.update(dt);

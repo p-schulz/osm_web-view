@@ -719,8 +719,22 @@ W A S D move up, left, down and right on screen whichever way it faces, a click 
 repeats) and the shot goes to what is under the crosshair; in the tank the turret turns
 toward it. *Turn and walk*: A / D turn, W / S walk, Z / X turn the turret. Vehicles steer
 with W A S D in both. The choice is on the start screen and on L, and kept between visits.
-Phones and tablets use the touch stick. Clicks never select surfaces or agents in free roam
-(that is the generator page's inspector).
+Phones and tablets use the touch stick, with Map, *3D* (the perspective: straight down or
+tilted, like T; lit while tilted), − and + buttons: along the top in landscape, a column on the
+right edge in portrait (clear of the HUD text and the job objective). Clicks never select
+surfaces or agents in free roam (that is the generator page's inspector).
+
+**Running over poles.** Lamp posts and sign posts (mapped, inferred and derived) give way to a
+vehicle faster than 3 m/s (11 km/h); slower, they stop it like any post. The pole leaves the
+static meshes (its triangles are hidden and copied into a piece of its own), topples along the
+hit about its foot, bounces once, slides up to about a metre and lies in the street for 2 min
+(at most 80 at a time; the spot stays empty). A lamp goes dark: its light, ground pool and halo
+are off, and its head turns grey. The car loses about a fifth of its speed to a lamp post and
+a twelfth to a sign post, and the hit counts as a small crash (60 % or 35 % of the speed) in
+classic mode. The tank flattens them at any speed with hardly a loss, police cars knock them
+down too, and blasts (wrecks, shells) take down those within 80 % of their radius. The
+generator lists the poles in `objects.knock` (position, height, feature, lamp index); free roam
+matches them to their collision circles.
 
 **A car next to you.** At the start and after every respawn a car (or van) is parked 3–11 m
 away: on level ground clear of buildings, stairs, water and other vehicles, off the traffic
@@ -1120,6 +1134,12 @@ pedestrian down and raises the heat, at heat 2 a police car arrives and drives (
 lit), an arrest sends the player back to the booth with no heat or police, and the tank can be
 entered (heat 3), its turret turned and its gun fired. Classic mode stays on while you sit in
 the tank.
+
+Running over poles (Node): at 50 km/h a car takes down a lamp post (losing more than 15 % of
+its speed) and then a sign post, which no longer block; a car creeping into a lamp post is
+stopped by it. (e2e): on the default map a lamp post and a sign post knocked down stop
+blocking, topple as pieces of their own, and the lamp goes dark; on the phone, the 3D button
+tilts the camera.
 
 Driving past objects (Node): a car keeps its speed between posts 0.3 m beside its body, stops
 at a post in its path, glances along a wall met at 10° at more than 8 m/s, rolls over a

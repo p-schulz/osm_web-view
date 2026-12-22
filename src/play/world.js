@@ -56,6 +56,7 @@ export class WorldGrid {
     // grid only; collisions use the exact shapes in this.obs (see addObjects).
     this.objTop = new Float32Array(N).fill(-Infinity);
     this.obs = new Map(); this.obsStamp = 0;
+    this.fallen = [];        // poles knocked down since the game last looked (see knockDown)
     this.pass = new Uint8Array(N);      // under a passage way (tunnel=building_passage, covered=yes)
     this.water = new Float32Array(N).fill(NaN);
     this.paved = new Uint8Array(N);
@@ -86,11 +87,17 @@ export class WorldGrid {
   // police navigation grid. Barriers with a height (fences, walls, hedges) block up to their
   // top: walking never gets past them, a jump does; posts and trunks stop everything up to
   // POST_TOP above their ground.
-  addObjects({ points, lines }) {
+  addObjects({ points, lines, knock }) {
     for (let i = 0; i < points.length; i += 3) this.addShape(points[i], points[i + 1], points[i], points[i + 1], points[i + 2], null);
     for (const l of lines) {
       const P = l.pts;
       for (let i = 0; i + 3 < P.length; i += 2) this.addShape(P[i], P[i + 1], P[i + 2], P[i + 3], l.w / 2, l.h ?? null);
+    }
+    // Lamp posts and sign posts a vehicle can run over: their circles carry the pole.
+    for (const k of knock ?? []) {
+      for (const sh of this.shapesIn(k.x - 0.05, k.y - 0.05, k.x + 0.05, k.y + 0.05)) {
+        if (sh.ax === sh.bx && sh.ay === sh.by && Math.abs(sh.ax - k.x) < 0.02 && Math.abs(sh.ay - k.y) < 0.02 && sh.r <= 0.25) { sh.knock = k; break; }
+      }
     }
     const c = this.cell;
     const mark = (x, y, r, h = null) => {
@@ -271,6 +278,7 @@ export class WorldGrid {
     const k = this.idx(x, y);
     if (k >= 0 && this.footOnly[k]) return false;                 // roof stairs stay passable
     for (const sh of this.shapesIn(x - rad, y - rad, x + rad, y + rad)) {
+      if (sh.gone) continue;
       if (segDist(sh.ax, sh.ay, sh.bx, sh.by, x, y) < sh.r + rad && this.stops(sh, x, y, h, clear)) return true;
     }
     return false;
@@ -298,8 +306,9 @@ export class WorldGrid {
     return k >= 0 && this.footOnly[k] === 1 && this.top[k] > h + 0.4;
   }
   // A vehicle body {x, y, yaw, L, W} at height h: buildings, stairs and water along its outline
-  // (every metre or less), objects against the exact rectangle.
-  carBlocked(x, y, yaw, L, W, h, H = 2.0) {
+  // (every metre or less), objects against the exact rectangle. With `smash` (an array), poles
+  // that can be knocked down do not block: they are collected there instead.
+  carBlocked(x, y, yaw, L, W, h, H = 2.0, smash = null) {
     const cx = Math.cos(yaw), cy = Math.sin(yaw), l = L / 2, w = W / 2;
     const nl = Math.max(2, Math.ceil(L / 0.9)), nw = Math.max(2, Math.ceil(W / 0.9));
     const at = (a, b) => this.cellBlockedCar(x + a * cx - b * cy, y + a * cy + b * cx, h, H);
@@ -307,6 +316,7 @@ export class WorldGrid {
     for (let i = 1; i < nw; i++) { const b = -w + (W * i) / nw; if (at(l, b) || at(-l, b)) return true; }
     const R = Math.hypot(l, w);
     for (const sh of this.shapesIn(x - R, y - R, x + R, y + R)) {
+      if (sh.gone) continue;
       // The shape in the body's frame, then its distance to the rectangle.
       const ax = (sh.ax - x) * cx + (sh.ay - y) * cy, ay = -(sh.ax - x) * cy + (sh.ay - y) * cx;
       const bx = (sh.bx - x) * cx + (sh.by - y) * cy, by = -(sh.bx - x) * cy + (sh.by - y) * cx;
@@ -315,8 +325,28 @@ export class WorldGrid {
       const t = segT(sh.ax, sh.ay, sh.bx, sh.by, x, y), px = sh.ax + (sh.bx - sh.ax) * t, py = sh.ay + (sh.by - sh.ay) * t;
       const k = this.idx(px, py);
       if (k >= 0 && this.footOnly[k]) continue;
-      if (this.stops(sh, px, py, h, CAR_CLEAR)) return true;
+      if (!this.stops(sh, px, py, h, CAR_CLEAR)) continue;
+      if (smash && sh.knock) { smash.push(sh); continue; }
+      return true;
     }
     return false;
+  }
+  // A pole run over (or blown away): it stops blocking, and the game draws it falling along
+  // (vx, vy). Returns false when it was already down.
+  knockDown(sh, vx, vy, speed) {
+    if (sh.gone || !sh.knock) return false;
+    sh.gone = true;
+    this.fallen.push({ ...sh.knock, vx, vy, speed });
+    return true;
+  }
+  // Poles within r of (x, y) (a blast), pushed away from the centre.
+  knockNear(x, y, r, speed = 8) {
+    let n = 0;
+    for (const sh of this.shapesIn(x - r, y - r, x + r, y + r)) {
+      if (!sh.knock || sh.gone) continue;
+      const dx = sh.ax - x, dy = sh.ay - y, d = Math.hypot(dx, dy);
+      if (d < r && this.knockDown(sh, dx / (d || 1), dy / (d || 1), speed)) n++;
+    }
+    return n;
   }
 }

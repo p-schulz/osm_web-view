@@ -3,6 +3,9 @@
 // World frame: x east, y north, h up; yaw = heading angle from east, counter-clockwise.
 
 // jump / g: up to 2.4 m (fences, walls, cars and vans; not buses), 1.1 s in the air.
+// Above this speed (m/s, about 11 km/h) a vehicle runs lamp posts and sign posts over; a
+// heavy one (the tank) at any speed.
+export const KNOCK_V = 3;
 const FOOT = { walk: 1.7, run: 5.0, back: 1.1, turn: 3.4, radius: 0.32, climb: 1.0, jump: 8.8, g: 16 };
 export const CAR_SPECS = {
   car:   { vmax: 38, acc: 5.0, brake: 10, rev: 7, wheelbase: 2.7, steer: 0.62, grip: 9 },
@@ -157,7 +160,8 @@ export class Player {
     let x = this.x + this.vx * dt, y = this.y + this.vy * dt;
     // Buildings, water and stairs along the outline; posts, trunks and barriers against the
     // exact body (see WorldGrid.carBlocked).
-    const hit = (px, py, yaw) => this.world.carBlocked(px, py, yaw, c.L, c.W, this.h, c.H ?? 2);
+    const smash = S.heavy || Math.hypot(this.vx, this.vy) > KNOCK_V ? [] : null;
+    const hit = (px, py, yaw) => this.world.carBlocked(px, py, yaw, c.L, c.W, this.h, c.H ?? 2, smash);
     // Already wedged (spawned or shoved into something): let it drive out.
     const stuck = hit(this.x, this.y, yaw0);
     // Turning into something: keep the old heading.
@@ -216,6 +220,20 @@ export class Player {
       const vn = this.vx * p.nx + this.vy * p.ny;
       if (vn < 0) { this.vx -= 1.3 * vn * p.nx; this.vy -= 1.3 * vn * p.ny; this.vx *= 0.7; this.vy *= 0.7; }
       this.bump = 0;
+    }
+    // Poles the body now touches go down: a lamp post costs about a fifth of the speed, a sign
+    // post less; the hit counts as a (small) crash.
+    if (smash) {
+      const touch = [];
+      this.world.carBlocked(x, y, this.yaw, c.L, c.W, this.h, c.H ?? 2, touch);
+      for (const sh of new Set(touch)) {
+        const sp = Math.hypot(this.vx, this.vy), lamp = sh.knock.kind === 'lamp';
+        if (!this.world.knockDown(sh, this.vx, this.vy, sp)) continue;
+        const k = S.heavy ? 0.98 : lamp ? 0.78 : 0.92;
+        this.vx *= k; this.vy *= k;
+        if (!S.heavy) this.impacts.push({ ref: null, speed: sp * (lamp ? 0.6 : 0.35), pole: true });
+        this.bump = 0;
+      }
     }
     this.x = x; this.y = y;
     // Height and pitch from the axles.

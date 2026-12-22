@@ -9,6 +9,8 @@ import { Weather, WeatherCycle, CYCLE_STATES } from './weather.js';
 import { NEON_COLOURS } from './surfaces.js';
 
 // Groups that stand up from the ground and cast shadows (flat layers only receive them).
+// What a knocked-down pole is made of (see detachFeature).
+const KNOCK_GROUPS = new Set(['pole', 'street_light', 'traffic_sign']);
 const CASTERS = new Set(['building', 'stairs', 'bridge', 'vegetation', 'wall', 'fence', 'guard_rail', 'pole', 'street_light',
   'traffic_sign', 'furniture', 'signage', 'car', 'bicycle', 'prop']);
 
@@ -503,6 +505,7 @@ export class Viewer {
     if (this.lampPools) { this.scene.remove(this.lampPools); this.lampPools.geometry.dispose(); this.lampPools = null; }
     if (this.lampHalos) { this.scene.remove(this.lampHalos); this.lampHalos.geometry.dispose(); this.lampHalos = null; }
     this.lampList = lamps ?? null;
+    this.lampDead = null;
     if (!lamps?.length) return;
     const n = lamps.length / 4;
     const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
@@ -625,6 +628,62 @@ export class Viewer {
     else if (!on && this.post) { this.post.dispose(); this.post = null; }
   }
 
+  // ---------- knocked-down poles (free roam) ----------
+  // Hides the triangles of feature f within r of (x, y) in the pole groups and returns them as
+  // a group of meshes whose origin is the pole's foot (x, h, y), for the caller to topple. The
+  // lamp head goes dark. null when nothing was found.
+  detachFeature(f, x, y, h, r) {
+    const byMat = new Map();
+    for (const m of this.meshes) {
+      const tf = m.userData.triFeature;
+      if (!tf || !KNOCK_GROUPS.has(m.userData.group)) continue;
+      const g = m.geometry, bb = g.boundingBox ?? (g.computeBoundingBox(), g.boundingBox);
+      if (x < bb.min.x - r || x > bb.max.x + r || -y < bb.min.z - r || -y > bb.max.z + r) continue;
+      const I = g.index.array, P = g.attributes.position.array, N = g.attributes.normal?.array, U = g.attributes.uv?.array;
+      let changed = false;
+      for (let j = 0; j < tf.length; j++) {
+        if (tf[j] !== f) continue;
+        const a = I[j * 3], b = I[j * 3 + 1], c = I[j * 3 + 2];
+        if (a === b && b === c) continue;                       // hidden before
+        const cx = (P[a * 3] + P[b * 3] + P[c * 3]) / 3, cz = (P[a * 3 + 2] + P[b * 3 + 2] + P[c * 3 + 2]) / 3;
+        if (Math.hypot(cx - x, cz + y) > r) continue;
+        let o = byMat.get(m.material);
+        if (!o) byMat.set(m.material, o = { pos: [], nor: [], uv: [], group: m.userData.group });
+        for (const v of [a, b, c]) {
+          o.pos.push(P[v * 3] - x, P[v * 3 + 1] - h, P[v * 3 + 2] + y);
+          if (N) o.nor.push(N[v * 3], N[v * 3 + 1], N[v * 3 + 2]);
+          if (U) o.uv.push(U[v * 2], U[v * 2 + 1]);
+        }
+        I[j * 3 + 1] = a; I[j * 3 + 2] = a;                       // degenerate: not drawn
+        changed = true;
+      }
+      if (changed) g.index.needsUpdate = true;
+    }
+    if (!byMat.size) return null;
+    const grp = new THREE.Group();
+    grp.name = 'knocked_pole';
+    for (const [mat, o] of byMat) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(o.pos, 3));
+      if (o.uv.length) g.setAttribute('uv', new THREE.Float32BufferAttribute(o.uv, 2));
+      if (o.nor.length) g.setAttribute('normal', new THREE.Float32BufferAttribute(o.nor, 3)); else g.computeVertexNormals();
+      this.deadLamp ??= new THREE.MeshLambertMaterial({ color: 0x3b3a36 });
+      const mesh = new THREE.Mesh(g, o.group === 'street_light' ? this.deadLamp : mat);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      grp.add(mesh);
+    }
+    grp.position.set(x, h, -y);
+    this.scene.add(grp);
+    return grp;
+  }
+  // Street lamp i (index into the lamp list) is out: no pool, no halo, no real light.
+  lampOff(i) {
+    if (!this.lampList || i < 0 || i >= this.lampList.length / 4) return;
+    (this.lampDead ??= new Uint8Array(this.lampList.length / 4))[i] = 1;
+    const z = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (const m of [this.lampPools, this.lampHalos]) if (m) { m.setMatrixAt(i, z); m.instanceMatrix.needsUpdate = true; }
+  }
+
   // Real lights around the focus (free roam): the n street lamps nearest to it and the
   // headlights of the player's vehicle. Created once with zero intensity, so turning them on
   // and off never recompiles the materials.
@@ -651,7 +710,9 @@ export class Viewer {
     if (D.lamps.length && lamps?.length) {
       // Nearest lamps to the focus (partial selection over a small candidate list).
       const best = [];
+      const dead = this.lampDead;
       for (let i = 0; i < lamps.length; i += 4) {
+        if (dead?.[i / 4]) continue;
         const d = (lamps[i] - fx) ** 2 + (lamps[i + 1] - fy) ** 2;
         if (d > 180 * 180) continue;
         if (best.length < D.lamps.length) { best.push([d, i]); best.sort((a, b) => a[0] - b[0]); }

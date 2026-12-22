@@ -10,7 +10,7 @@ const R = 56;          // stick travel, CSS px
 const DEAD = 0.2;      // fraction of R
 
 export class TouchControls {
-  // handlers: { use, jump, fire, turret(dir), zoom(factor), map, enabled }
+  // handlers: { use, jump, fire, turret(dir), zoom(factor), map, tilt, enabled }
   constructor(handlers) {
     this.h = handlers;
     this.on = false;
@@ -89,6 +89,7 @@ export class TouchControls {
     button('tTurL', () => this.h.turret(1), () => this.h.turret(0));
     button('tTurR', () => this.h.turret(-1), () => this.h.turret(0));
     button('tMap', () => this.h.map());
+    button('tTilt', () => { const on = this.h.tilt(), b = this.$('tTilt'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     button('tZoomIn', () => this.h.zoom(1 / 1.25));
     button('tZoomOut', () => this.h.zoom(1.25));
   }

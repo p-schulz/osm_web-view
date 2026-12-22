@@ -167,7 +167,8 @@ export const liftOf = (G, z) => (G.flat ? 0.0008 + 0.0024 * z : 0.01 * z);
 
 export function emitLandscape(ms, net, o, feat, G, surface, counts) {
   const osm = net.osm;
-  const out = { points: [], lines: [], lamps: [], seats: [], trees: [] };
+  // knock: lamp posts free roam can run over ({ x, y, h, H, kind: 'lamp', f, lamp: index in lamps }).
+  const out = { points: [], lines: [], lamps: [], seats: [], trees: [], knock: [] };
   if (!osm) return out;
   const half = net.half;
   const proj = net.proj;
@@ -409,7 +410,10 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
       const r = furniture(ms, kind, p, h, yaw, toWay, t, f, o, counts, out.seats, id);
       if (r?.pts) out.lines.push(r);            // a row (bicycle parking)
       else if (r > 0) out.points.push(p.x, p.y, r);
-      if (kind === 'street_lamp') out.lamps.push(p.x + toWay.x * 1.3, p.y + toWay.y * 1.3, h, parseLength(t.height) ?? 6);
+      if (kind === 'street_lamp') {
+        out.lamps.push(p.x + toWay.x * 1.3, p.y + toWay.y * 1.3, h, parseLength(t.height) ?? 6);
+        out.knock.push({ x: p.x, y: p.y, h, H: parseLength(t.height) ?? 6, kind: 'lamp', f, lamp: out.lamps.length / 4 - 1 });
+      }
       counts.furniture++;
     }
 
@@ -460,6 +464,7 @@ export function emitLandscape(ms, net, o, feat, G, surface, counts) {
             furniture(ms, 'street_lamp', c, h, Math.atan2(c.ty, c.tx), toWay, { highway: 'street_lamp', height: String(H) }, f, o, counts, out.seats, 0);
             out.points.push(c.x, c.y, 0.2);
             out.lamps.push(c.x + toWay.x * 1.3, c.y + toWay.y * 1.3, h, H);
+            out.knock.push({ x: c.x, y: c.y, h, H, kind: 'lamp', f, lamp: out.lamps.length / 4 - 1 });
             put(G20, c); put(objs, { x: c.x, y: c.y, r: 0.2 });
             counts.lampsInferred = (counts.lampsInferred ?? 0) + 1;
           }

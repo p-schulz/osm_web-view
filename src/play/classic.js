@@ -272,6 +272,7 @@ export class Classic {
   }
   blast(x, y, h, r, dmg, source = null) {
     const g = this.game, p = g.player;
+    g.world.knockNear?.(x, y, r * 0.8, 10);         // lamp and sign posts go down too
     for (const q of [...(g.sim?.peds ?? [])]) {
       if (Math.abs(q.x - x) < r && Math.abs(q.y - y) < r && Math.hypot(q.x - x, q.y - y) < r) { this.knockdown(q, x, y, false, 1.4); this.crime('knockdown', q.x, q.y); }
     }

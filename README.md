@@ -37,7 +37,7 @@ No build step; three.js and earcut are vendored.
 
 **Free roam**
 - Walk, jump, climb roof stairs, take over and drive any vehicle; a car waits next to you at the start
-- Cars glance off walls and squeeze past posts, trees and bollards
+- Cars glance off walls and squeeze past posts, trees and bollards; lamp posts and street signs can be run over
 - Mouse aim on desktop, touch controls on phones
 - Top-down camera, minimap, district names
 - Phone-booth jobs
@@ -107,7 +107,7 @@ start screen.
 
 On phones and tablets: a stick on the left points where to walk or drive (a full push runs;
 pointing behind a slow vehicle reverses), with Use, Jump / Brake, Fire and turret buttons on
-the right. Shadows start off there.
+the right, and Map, 3D (perspective) and zoom buttons. Shadows start off there.
 
 ## Output
 
