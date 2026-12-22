@@ -1398,6 +1398,9 @@ the shadow key (sun shadows on at the start, following the player, off and on ag
 
 ## Possible next steps
 
+- A port of the free-roam game to Godot 4 for desktop, web and Android builds: see
+  [godot-port-plan.md](godot-port-plan.md).
+
 Lane changes and actuated signals; timetabled tram and train lines with boarding passengers;
 more job kinds and a saved game; an OpenDRIVE export of the lane graph; curb extensions;
 street name signs and lettering, sign textures in the GLB; using
