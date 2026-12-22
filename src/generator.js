@@ -781,6 +781,7 @@ export function generate(net, opts) {
     ? emitLandscape(ms, net, o, feat, G, top, counts) : { points: new Float32Array(0), lines: [], lamps: new Float32Array(0) };
   objects.neon = Float32Array.from([...neon, ...(objects.neon ?? [])]);
   objects.stairs = net.stairs ?? [];
+  objects.roofLinks = net.roofLinks ?? [];
   if (o.signs) {
     const { points: posts, knock } = emitSigns(ms, net, o, feat, top, counts, style);
     if (posts.length) objects.points = Float32Array.from([...objects.points, ...posts]);

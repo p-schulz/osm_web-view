@@ -423,6 +423,22 @@ function stairChecks(c, out) {
       void ground;
     }
   }
+  // Links between roofs: from the lower roof (or one end of a catwalk) to the other roof, and a
+  // step beyond the end.
+  const links = out.objects.roofLinks ?? [];
+  let crossed = 0, bridges = 0;
+  for (const s of links) {
+    const P = s.path, p = new Player(W, P[0].x, P[0].y, 0);
+    p.h = W.height(P[0].x, P[0].y, P[0].h, 0.5);
+    let ok = Math.abs(p.h - P[0].h) < 0.8;
+    for (let k = 1; k < P.length && ok; k++) ok = walkTo(p, P[k], 30);
+    const end = P[P.length - 1], floor = s.roof ?? end.h - 1.2;
+    ok = ok && walkTo(p, { x: end.x + s.into.x * 1.5, y: end.y + s.into.y * 1.5 }, 10) && p.h > floor - 0.3 && p.h < end.h + 0.8;
+    if (ok) crossed++;
+    if (s.kind === 'bridge') bridges++;
+  }
+  console.log(`  roof links: ${links.length - bridges} stairs between roofs, ${bridges} catwalks; ${crossed}/${links.length} crossed`);
+  check(crossed >= links.length * 0.97, `roof links walkable (${crossed}/${links.length})`);
   // A jump on flat ground.
   const g = c.name.startsWith('synthetic') ? { x: 0, y: -60 } : { x: list[0]?.path[0].x ?? 0, y: list[0]?.path[0].y ?? 0 };
   const j = new Player(W, g.x, g.y, 0), h0 = j.h;

@@ -276,7 +276,7 @@ export class WorldGrid {
   // An object within rad of the point (x, y) that stops something at height h.
   objectAt(x, y, h, rad, clear = 0.02) {
     const k = this.idx(x, y);
-    if (k >= 0 && this.footOnly[k]) return false;                 // roof stairs stay passable
+    if (k >= 0 && this.footOnly[k] && h > this.ground(x, y) + 1) return false;   // on roof stairs: passable
     for (const sh of this.shapesIn(x - rad, y - rad, x + rad, y + rad)) {
       if (sh.gone) continue;
       if (segDist(sh.ax, sh.ay, sh.bx, sh.by, x, y) < sh.r + rad && this.stops(sh, x, y, h, clear)) return true;
@@ -303,7 +303,8 @@ export class WorldGrid {
   cellBlockedCar(x, y, h, H = 2.0) {
     if (this.cellBlocked(x, y, h, H + 0.2)) return true;
     const k = this.idx(x, y);
-    return k >= 0 && this.footOnly[k] === 1 && this.top[k] > h + 0.4;
+    // Stairs and catwalks block between the wheels' top and the roof (high catwalks span over).
+    return k >= 0 && this.footOnly[k] === 1 && this.top[k] > h + 0.4 && this.top[k] < h + H + 0.6;
   }
   // A vehicle body {x, y, yaw, L, W} at height h: buildings, stairs and water along its outline
   // (every metre or less), objects against the exact rectangle. With `smash` (an array), poles
@@ -324,7 +325,7 @@ export class WorldGrid {
       // Where it touches: the point of the shape nearest the body's centre.
       const t = segT(sh.ax, sh.ay, sh.bx, sh.by, x, y), px = sh.ax + (sh.bx - sh.ax) * t, py = sh.ay + (sh.by - sh.ay) * t;
       const k = this.idx(px, py);
-      if (k >= 0 && this.footOnly[k]) continue;
+      if (k >= 0 && this.footOnly[k] && h > this.ground(px, py) + 1) continue;
       if (!this.stops(sh, px, py, h, CAR_CLEAR)) continue;
       if (smash && sh.knock) { smash.push(sh); continue; }
       return true;

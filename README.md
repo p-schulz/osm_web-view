@@ -36,7 +36,7 @@ No build step; three.js and earcut are vendored.
 - Retro pixel style
 
 **Free roam**
-- Walk, jump, climb roof stairs, take over and drive any vehicle; a car waits next to you at the start
+- Walk, jump, climb roof stairs, cross from roof to roof on stairs and catwalks, take over and drive any vehicle; a car waits next to you at the start
 - Cars glance off walls and squeeze past posts, trees and bollards; lamp posts and street signs can be run over
 - Mouse aim on desktop, touch controls on phones
 - Top-down camera, minimap, district names

@@ -13,7 +13,7 @@ import earcut from '../vendor/earcut.js';
 import { parseLength } from './profile.js';
 import { convexHull, polygonArea, frames, offsetPts, SegmentGrid, closestOnSegment } from './geom.js';
 import { disc, rect } from './decals.js';
-import { planStairs, emitStairs, stairPath, landingPoly } from './stairs.js';
+import { planStairs, emitStairs, stairPath, landingPoly, planRoofLinks } from './stairs.js';
 
 export const LEVEL_H = 3.0;
 
@@ -164,11 +164,17 @@ export function emitBuildings(ms, net, o, feat, groundAt, counts) {
       }
     }
     const rGrid = new SegmentGrid(30);
-    for (const e of net.road.edges) for (let k = 0; k < e.pts.length - 1; k++) rGrid.insert(e.pts[k], e.pts[k + 1], Math.max(e.prof.hwL ?? 3, e.prof.hwR ?? 3) + 0.4);
-    for (const e of net.path?.edges ?? []) for (let k = 0; k < e.pts.length - 1; k++) rGrid.insert(e.pts[k], e.pts[k + 1], Math.max(e.prof?.hwL ?? 1, e.prof?.hwR ?? 1) + 0.4);
+    // Per segment: the carriageway's half width, and with the sidewalks (street-side stairs keep off those).
+    for (const e of net.road.edges) {
+      const n = Math.max(e.prof.hwL ?? 3, e.prof.hwR ?? 3) + 0.4;
+      const w = Math.max((e.prof.hwL ?? 3) + (e.prof.left?.has ? e.prof.left.width : 0), (e.prof.hwR ?? 3) + (e.prof.right?.has ? e.prof.right.width : 0)) + 0.4;
+      for (let k = 0; k < e.pts.length - 1; k++) rGrid.insert(e.pts[k], e.pts[k + 1], { n, w });
+    }
+    for (const e of net.path?.edges ?? []) { const n = Math.max(e.prof?.hwL ?? 1, e.prof?.hwR ?? 1) + 0.4; for (let k = 0; k < e.pts.length - 1; k++) rGrid.insert(e.pts[k], e.pts[k + 1], { n, w: n }); }
     const taken = new Map();
     o._stairs = {
       fGrid, rGrid, taken, half: net.half, out: net.stairs, fps: net.stairFootprints, cand: [],
+      roofs: [], solids: [], links: net.roofLinks = [],
       // Inside another building or within 0.8 m of its walls (free roam's 1 m cells).
       inOther: (p, own) => (fGrid.get(K(Math.floor(p.x / 25), Math.floor(p.y / 25))) ?? []).some(fp => {
         if (fp === own) return false;
@@ -179,7 +185,7 @@ export function emitBuildings(ms, net, o, feat, groundAt, counts) {
         }
         return false;
       }),
-      nearRoad: p => [...rGrid.query(p, 15)].some(it => { const c = closestOnSegment(p, it.a, it.b); return Math.hypot(c.x - p.x, c.y - p.y) < it.data; }),
+      nearRoad: (p, wide = false) => [...rGrid.query(p, 20)].some(it => { const c = closestOnSegment(p, it.a, it.b); return Math.hypot(c.x - p.x, c.y - p.y) < (wide ? it.data.w : it.data.n); }),
       nearStairs: p => (taken.get(K(Math.floor(p.x / 4), Math.floor(p.y / 4))) ?? []).some(q => Math.hypot(q.x - p.x, q.y - p.y) < 1.6),
       mark: p => { for (const [di, dj] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) { const k = K(Math.floor(p.x / 4) + di, Math.floor(p.y / 4) + dj); if (!taken.has(k)) taken.set(k, []); taken.get(k).push(p); } },
       inside,
@@ -197,11 +203,13 @@ export function emitRoofStairs(ms, o, groundAt, counts, footAt = groundAt) {
   const S = o._stairs;
   if (!S) return;
   for (const { outer, top, parapet, fp, fB } of S.cand) {
-    const plan = planStairs(outer, top, parapet, {
+    const ctx = {
       groundAt, footAt, roadNear: o._roadNear ?? (() => null), inOwn: p => S.inside(p, outer),
       roofFree: p => !(fp._units ?? []).some(u => Math.hypot(u.x - p.x, u.y - p.y) < u.r + 0.9),
       free: p => Math.abs(p.x) < S.half - 3 && Math.abs(p.y) < S.half - 3 && !S.inOther(p, fp) && !S.nearRoad(p) && !S.nearStairs(p),
-    });
+    };
+    // Away from the street where possible; else on any side, but off the sidewalks.
+    const plan = planStairs(outer, top, parapet, ctx) ?? planStairs(outer, top, parapet, { ...ctx, anySide: true, free: p => ctx.free(p) && !S.nearRoad(p, true) });
     if (!plan) continue;
     counts.roofStairTris = (counts.roofStairTris ?? 0) + emitStairs(ms.get('stairs', 'stair_steel'), plan, footAt, fB);
     counts.roofStairs = (counts.roofStairs ?? 0) + 1;
@@ -217,6 +225,33 @@ export function emitRoofStairs(ms, o, groundAt, counts, footAt = groundAt) {
     for (const L of plan.landings) S.fps.push({ outer: landingPoly(L) });
   }
   S.cand = [];
+  emitRoofLinks(ms, S, groundAt, counts);
+}
+
+// Stairs between touching roofs of different heights and catwalks across narrow gaps (see
+// planRoofLinks); their walk lines go to net.roofLinks for free roam.
+function emitRoofLinks(ms, S, groundAt, counts) {
+  if (!S.roofs.length) return;
+  const G = new Map(), K = (i, j) => i * 100003 + j;
+  for (const b of S.solids) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const q of b.outer) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }
+    for (let i = Math.floor(x0 / 20); i <= Math.floor(x1 / 20); i++) for (let j = Math.floor(y0 / 20); j <= Math.floor(y1 / 20); j++) {
+      if (!G.has(K(i, j))) G.set(K(i, j), []);
+      G.get(K(i, j)).push(b);
+    }
+  }
+  const plans = planRoofLinks(S.roofs, {
+    inside: S.inside, groundAt, nearStairs: S.nearStairs, mark: S.mark,
+    solidAt: (p, h, except) => (G.get(K(Math.floor(p.x / 20), Math.floor(p.y / 20))) ?? []).some(b => b.top > h - 3 && !except.some(r => r.fp === b.fp) && S.inside(p, b.outer)),
+  });
+  const buf = ms.get('stairs', 'stair_steel');
+  for (const L of plans) {
+    counts.roofStairTris = (counts.roofStairTris ?? 0) + emitStairs(buf, L, () => L.base ?? 0, L.lo.fB);
+    if (L.kind === 'bridge') counts.roofBridges = (counts.roofBridges ?? 0) + 1;
+    else counts.roofSteps = (counts.roofSteps ?? 0) + 1;
+    S.links.push({ kind: L.kind, path: stairPath(L), roof: L.kind === 'bridge' ? null : L.hi.top, top: L.top, into: L.into, from: L.lo.fp.osm.id, to: L.hi.fp.osm.id });
+  }
 }
 
 // Facade by building type, varied per building (deterministic by OSM id).
@@ -431,8 +466,14 @@ function emitOne(ms, fp, spec, o, feat, groundAt, counts) {
   // ground is built (emitRoofStairs).
   const S = o._stairs;
   const roofArea = Math.abs(polygonArea(outer));
-  if (S && !planes && !holes.length && !fp.part && !NO_STAIRS.has(spec.type) && top - gMin <= 32 && roofArea >= 40 && (roofArea >= 1500 || hash(fp.osm.id * 13 + 5) < 0.4)) {
+  if (S && !planes && !holes.length && !fp.part && !NO_STAIRS.has(spec.type) && top - gMin <= 40 && roofArea >= 40 && (roofArea >= 1000 || hash(fp.osm.id * 13 + 5) < 0.75)) {
     S.cand.push({ outer, top, parapet, fp, fB });
+  }
+  // Every building, for the links between roofs: its outline and height (what a catwalk must
+  // not pass through), and the flat roofs they may connect.
+  if (S) {
+    S.solids.push({ outer, top: planes ? top + roofH : top, fp });
+    if (!planes && !spec.canopy && !(spec.minH > 0) && top - gMin <= 60 && roofArea >= 25) S.roofs.push({ outer, holes, top, parapet, fp, fB, units: fp._units ?? [] });
   }
 
   // Roof: flat cap with holes, or one piece per plane.

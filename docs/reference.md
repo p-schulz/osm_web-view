@@ -520,15 +520,18 @@ spirit of late-1990s game cars; nothing comes from an existing game.
 
 ![Roof stairs on Monaco buildings](roof-stairs.jpg)
 
-About 40 % of the flat-roofed buildings, and every flat roof over 1,500 m², get a steel
+About 75 % of the flat-roofed buildings, and every flat roof over 1,000 m², get a steel
 staircase up to the roof (`src/stairs.js`; option *stairs to flat roofs* under *Buildings*,
-on by default). They are meant for free roam, where they lead onto the roofs.
-- **Where.** On the side away from the street: the entrance is taken to face the nearest
-  road, and the walls whose outside faces away from it are tried first (never one facing
-  the street). A flight runs along one wall, or turns once around an outside corner on a
-  landing. At the top a landing reaches over the wall and the parapet onto the roof.
+on by default), and roofs are linked to each other (below). They are meant for free roam,
+where they lead onto the roofs and across them (Stuttgart ±950 m: 545 stairs, 259 catwalks
+and 120 flights between roofs; Monaco ±600 m: 201, 78 and 17).
+- **Where.** Preferably on the side away from the street: the entrance is taken to face the
+  nearest road, and the walls whose outside faces away from it are tried first. Where none
+  of those fits, any wall, but then clear of the sidewalks too. A flight runs along one wall,
+  or turns once around an outside corner on a landing. At the top a landing reaches over the
+  wall and the parapet onto the roof.
 - **Size.** 1.3 m wide, 0.35 m from the wall, steps of 0.2 m at about 39° (0.8 rise per
-  metre), so a 10 m roof needs about 13 m of wall. Buildings from 2.5 to 32 m high; not on
+  metre), so a 10 m roof needs about 13 m of wall. Buildings from 2.5 to 40 m high; not on
   pitched roofs, roofs with holes, building parts, small sheds, garages, kiosks or
   religious buildings.
 - **Placement checks.** The stairs, and room to walk up to the first step, keep 0.8 m from
@@ -541,9 +544,27 @@ on by default). They are meant for free roam, where they lead onto the roofs.
   support posts down to the ground, landings; about 250-350 triangles each (Monaco ±600 m:
   108 stairs, 30k triangles). Group `stairs` (semantic class: building), material
   `stair_steel`; part of their building's feature. Trees, props and parked cars keep clear.
-- **In free roam** they are walkable on foot only: vehicles treat them as solid, and police
-  route around them. The walking grid samples them every 0.25 m and smooths heights between
-  stair cells, so the 1 m grid does not turn the slope into 0.8 m jumps.
+- **Between roofs.** Every flat roof (building parts included, not raised parts or
+  canopies) is matched with its neighbours by facing walls (anti-parallel within 14°,
+  overlapping by 2.5 m or more); at most one link per pair and four per roof:
+  - *Stairs between touching roofs*: where two roofs share a wall and the higher one stands
+    1.2 m or more above the lower (up to 24 m), a straight flight on the lower roof runs
+    along the shared wall, 0.35 m from it, to a landing that reaches over the wall and the
+    parapet onto the higher roof. It must lie on the lower roof (0.3 m from its edges, clear
+    of its holes and rooftop equipment), with room before the first step and on the higher
+    roof beyond the landing. Lower differences are a step or a jump.
+  - *Catwalks* across gaps of 1.2–8.5 m (alleys, courtyards, narrow streets): 1.3 m wide,
+    from 0.95 m inside one roof to 0.95 m inside the other, level with the parapets (0.72 m
+    above the roofs), with steps where the two differ (no steeper than the stairs), rails on
+    both sides and no posts. They need room to step off at both ends, 2.4 m of headroom over
+    the ground below, and no other building in the way that reaches within 3 m of the deck.
+  Links keep clear of the roof stairs and of each other. Their walk lines are in
+  `objects.roofLinks` ({ kind: 'steps' or 'bridge', path, roof, top, into, from, to }); the
+  minimap draws them with the stairs.
+- **In free roam** they are walkable on foot only: vehicles treat them as solid where they
+  are within reach (catwalks high above a street let traffic and police pass beneath), and
+  police route around them. The walking grid samples them every 0.25 m and smooths heights
+  between stair cells, so the 1 m grid does not turn the slope into 0.8 m jumps.
 
 ## Free roam
 
@@ -1121,8 +1142,9 @@ road vehicle or another train (oriented boxes, every 0.3 s), and trams overlap r
 at most twice. The e2e test picks a rail car (inspector text) and checks the stats line.
 
 Roof stairs and moving on foot (Node, every case): a walker with the free-roam physics follows
-every stair from its foot onto the roof (all 1 + 1 + 108 + 96 + 11 stairs of the five cases
-make it), the stairs are no steeper than 40°, a walker stepping off the open side of a top
+every stair from its foot onto the roof (all 2 + 2 + 201 + 177 + 17 stairs of the five cases
+make it), and across at least 97 % of the links between roofs from one end onto the other
+roof (Monaco: 94 of 95), the stairs are no steeper than 40°, a walker stepping off the open side of a top
 landing falls and lands on the ground or a lower roof, and a jump on flat ground rises
 2.3 m and lands where it started after about 1.1 s; a running walker is stopped by a 1.4 m
 fence and by a parked car and clears both with a jump, but not a 4 m city wall. The e2e test jumps with Space and walks

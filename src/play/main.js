@@ -957,9 +957,9 @@ function buildMinimap() {
       ctx.stroke();
     }
   }
-  // Roof stairs.
+  // Roof stairs, and the stairs and catwalks between roofs.
   ctx.strokeStyle = '#d2b04c'; ctx.lineWidth = Math.max(2, 1.6 * k);
-  for (const s of result.objects?.stairs ?? []) {
+  for (const s of [...(result.objects?.stairs ?? []), ...(result.objects?.roofLinks ?? [])]) {
     ctx.beginPath();
     s.path.forEach((q, i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, X(q.x), Y(q.y)));
     ctx.stroke();

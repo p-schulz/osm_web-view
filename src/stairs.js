@@ -59,7 +59,7 @@ export function planStairs(outer, top, parapet, ctx) {
     return !ctx.roofFree || ctx.roofFree(q);
   }));
   for (const e of order) {
-    if (e.back < -0.2) break;   // never on the street side
+    if (e.back < -0.2 && !ctx.anySide) break;   // not on the street side (anySide: as a last resort)
     // Straight: the flight runs up toward one end of the wall, the landing after it.
     for (const up of [1, -1]) {
       const g0 = (ctx.footAt ?? ctx.groundAt)(...xy(up > 0 ? add(add(e.a, e.u, 0.3), e.n, off) : add(add(e.b, e.u, -0.3), e.n, off)));
@@ -132,15 +132,18 @@ export function emitStairs(buf, plan, groundAt, f) {
       for (const s of [1, -1]) quad([{ ...A, h: F.h0 - 0.28 }, { ...B, h: F.h1 - 0.28 }, { ...B, h: F.h1 + 0.06 }, { ...A, h: F.h0 + 0.06 }], { x: nr.x * s, y: nr.y * s }, 0);
       tris += 4;
     }
-    const A = side(F.from, W / 2 + 0.02), B = side(F.to, W / 2 + 0.02);
-    for (const s of [1, -1]) quad([{ ...A, h: F.h0 + 0.86 }, { ...B, h: F.h1 + 0.86 }, { ...B, h: F.h1 + 0.95 }, { ...A, h: F.h0 + 0.95 }], { x: nr.x * s, y: nr.y * s }, 0);
-    tris += 4;
-    for (let s = 0; s <= L + 1e-6; s += Math.max(1.2, L / Math.ceil(L / 3))) {
-      const p = add(A, u, Math.min(s, L)), h = F.h0 + (Math.min(s, L) / L) * (F.h1 - F.h0);
-      tris += post(buf, p, h + 0.02, h + 0.9, 0.05, f);
+    // The handrail on the open side (both sides of a catwalk between roofs).
+    for (const k of F.bridge ? [W / 2 + 0.02, -W / 2 - 0.02] : [W / 2 + 0.02]) {
+      const A = side(F.from, k), B = side(F.to, k);
+      for (const s of [1, -1]) quad([{ ...A, h: F.h0 + 0.86 }, { ...B, h: F.h1 + 0.86 }, { ...B, h: F.h1 + 0.95 }, { ...A, h: F.h0 + 0.95 }], { x: nr.x * s, y: nr.y * s }, 0);
+      tris += 4;
+      for (let s = 0; s <= L + 1e-6; s += Math.max(1.2, L / Math.ceil(L / 3))) {
+        const p = add(A, u, Math.min(s, L)), h = F.h0 + (Math.min(s, L) / L) * (F.h1 - F.h0);
+        tris += post(buf, p, h + 0.02, h + 0.9, 0.05, f);
+      }
     }
-    // Support posts down to the ground under the open side.
-    for (const t of [0.4, 0.8]) {
+    // Support posts down to the ground (or the lower roof) under the open side; catwalks span free.
+    if (!F.bridge) for (const t of [0.4, 0.8]) {
       if (F.h0 + (F.h1 - F.h0) * t < 1.2) continue;
       const p = add(add(F.from, u, L * t), nr, W / 2 - 0.1), h = F.h0 + (F.h1 - F.h0) * t - 0.28;
       tris += post(buf, p, groundAt(p.x, p.y) - 0.1, h, 0.12, f);
@@ -199,4 +202,132 @@ export function stairPath(plan) {
     if (Ld) { const m = { x: (Ld.from.x + Ld.to.x) / 2, y: (Ld.from.y + Ld.to.y) / 2 }; pts.push({ ...m, h: Ld.h }); }
   }
   return pts;
+}
+
+// ---------- links between roofs ----------
+// roofs: flat roofs { outer (CCW), holes, top, parapet, units: rooftop equipment {x, y, r} }.
+// ctx: { inside(p, ring), solidAt(p, h, except) -> a building there that reaches above h - 3,
+// groundAt(x, y), nearStairs(p) }.
+// Two kinds, at most one per pair of roofs and MAX_LINKS per roof:
+// - steps: two roofs share a wall and differ by STEP_MIN or more: a flight on the lower roof
+//   along the wall of the higher one, its top landing reaching over onto the higher roof;
+// - bridge: two roofs face each other across a gap of BRIDGE_MIN..BRIDGE_MAX m (an alley, a
+//   courtyard, a narrow street): a catwalk from roof to roof, with steps where they differ.
+// Each plan is drawn like roof stairs (emitStairs) and walked like them (stairPath).
+const STEP_MIN = 1.2, BRIDGE_MIN = 1.2, BRIDGE_MAX = 8.5, MAX_LINKS = 4;
+export function planRoofLinks(roofs, ctx) {
+  const off = GAP + W / 2;
+  const edgesOf = R => R.edges ??= R.outer.map((a, i) => {
+    const b = R.outer[(i + 1) % R.outer.length], d = sub(b, a), L = len(d);
+    if (L < 2) return null;
+    const u = unit(d);
+    return { i, a, b, u, n: { x: u.y, y: -u.x }, L };
+  }).filter(Boolean);
+  const dot = (a, b) => a.x * b.x + a.y * b.y;
+  const strip = (e, s0, s1) => ({ p0: add(add(e.a, e.u, s0), e.n, off), p1: add(add(e.a, e.u, s1), e.n, off) });
+  // On roof R, at least m inside its outline and clear of its holes and equipment.
+  const onRoof = (R, p, m = 0.35) => {
+    if (!ctx.inside(p, R.outer) || R.holes.some(hl => ctx.inside(p, hl))) return false;
+    for (let i = 0; i < R.outer.length; i++) {
+      const a = R.outer[i], b = R.outer[(i + 1) % R.outer.length], t = Math.max(0, Math.min(1, dot(sub(p, a), sub(b, a)) / (dot(sub(b, a), sub(b, a)) || 1)));
+      if (len(sub(p, add(a, sub(b, a), t))) < m) return false;
+    }
+    return !R.units.some(u => Math.hypot(u.x - p.x, u.y - p.y) < u.r + 0.5);
+  };
+  const along = (P, Q, step = 0.5) => { const L = len(sub(Q, P)), m = Math.max(1, Math.ceil(L / step)); return Array.from({ length: m + 1 }, (_, k) => add(P, sub(Q, P), k / m)); };
+
+  // Stairs on the lower roof lo along edge e of the higher roof hi (e.n points into lo), within [s0, s1] of e.
+  const steps = (hi, lo, e, s0, s1) => {
+    const H = hi.top + hi.parapet + 0.02, rise = H - lo.top;
+    if (rise < STEP_MIN || rise > 24) return null;
+    const run = rise / TAN;
+    if (s1 - s0 < run + LAND + 0.9) return null;
+    for (const up of [1, -1]) {
+      const a = up > 0 ? s0 + 0.3 : s1 - 0.3, b = a + up * run, c = b + up * LAND;
+      const F = strip(e, a, b), Ld = strip(e, b, c), dir = { x: e.u.x * up, y: e.u.y * up };
+      const band = (P, Q) => along(P, Q).flatMap(p => [add(p, e.n, -W / 2 + 0.05), add(p, e.n, W / 2 + 0.15)]);
+      const pts = [...band(F.p0, F.p1), ...band(Ld.p0, Ld.p1), add(F.p0, dir, -0.7), add(F.p0, dir, -1.4)];
+      if (!pts.every(p => onRoof(lo, p, 0.3) && !ctx.solidAt(p, lo.top, [lo, hi]) && !ctx.nearStairs(p))) continue;
+      // Room on the higher roof beyond the top landing.
+      const arr = [0.2, 0.5, 0.8].flatMap(t => [1.0, 2.0].map(d => add(add(Ld.p0, sub(Ld.p1, Ld.p0), t), e.n, -(off + d))));
+      if (!arr.every(p => onRoof(hi, p, 0.2))) continue;
+      return { kind: 'steps', flights: [{ from: F.p0, to: F.p1, nrm: e.n, h0: lo.top, h1: H }],
+        landings: [{ from: Ld.p0, to: Ld.p1, nrm: e.n, h: H, wall: e }], base: lo.top, top: H, into: { x: -e.n.x, y: -e.n.y }, lo, hi };
+    }
+    return null;
+  };
+  // A catwalk from roof A across the gap d in front of its edge ea to roof B, at s along ea.
+  const bridge = (A, B, ea, d, s0, s1) => {
+    if (s1 - s0 < W + 1.2) return null;
+    const m = (s0 + s1) / 2, pE = add(ea.a, ea.u, m);
+    const pA = add(pE, ea.n, -0.95), pB = add(pE, ea.n, d + 0.95);
+    const HA = A.top + A.parapet + 0.02, HB = B.top + B.parapet + 0.02, Ltot = d + 1.9;
+    if (Math.abs(HA - HB) > (Ltot - 0.8) * TAN) return null;
+    const side = q => [add(q, ea.u, -W / 2), q, add(q, ea.u, W / 2)];
+    if (!side(pA).every(p => onRoof(A, p, 0.2)) || !side(pB).every(p => onRoof(B, p, 0.2))) return null;
+    // Room to step off at both ends.
+    if (![1.0, 2.0].every(k => onRoof(A, add(pA, ea.n, -k), 0.3) && onRoof(B, add(pB, ea.n, k), 0.3))) return null;
+    const flat = Math.abs(HA - HB) < 0.25, h = Math.max(HA, HB);
+    for (const p of along(pA, pB).flatMap(side)) {
+      if (ctx.solidAt(p, Math.min(HA, HB), [A, B]) || ctx.nearStairs(p)) return null;
+      const g = ctx.groundAt(p.x, p.y);
+      if (!ctx.inside(p, A.outer) && !ctx.inside(p, B.outer) && g > Math.min(HA, HB) - 2.4) return null;   // headroom below
+    }
+    // Upward from the lower end (emitStairs climbs from h0 to h1; its first tread is one rise
+    // up, so start a rise lower: the first tread is level with the low end's parapet).
+    const [P, Q, h0, h1] = flat ? [pA, pB, h, h] : HA < HB ? [pA, pB, HA - RISE, HB] : [pB, pA, HB - RISE, HA];
+    const dir = unit(sub(Q, P));
+    return { kind: 'bridge', flights: [{ from: P, to: Q, nrm: ea.u, h0, h1, bridge: true }], landings: [], top: h1, into: dir, lo: A, hi: B };
+  };
+
+  // Pairs of roofs whose outlines come within BRIDGE_MAX of each other.
+  const G = new Map(), K = (i, j) => i * 100003 + j, C = 20;
+  roofs.forEach((R, idx) => {
+    R.idx = idx; R.links = 0;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const q of R.outer) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }
+    R.box = { x0, y0, x1, y1 };
+    for (let i = Math.floor((x0 - BRIDGE_MAX) / C); i <= Math.floor((x1 + BRIDGE_MAX) / C); i++) for (let j = Math.floor((y0 - BRIDGE_MAX) / C); j <= Math.floor((y1 + BRIDGE_MAX) / C); j++) {
+      if (!G.has(K(i, j))) G.set(K(i, j), []);
+      G.get(K(i, j)).push(R);
+    }
+  });
+  const plans = [], seen = new Set();
+  for (const A of roofs) {
+    const near = new Set();
+    for (let i = Math.floor(A.box.x0 / C); i <= Math.floor(A.box.x1 / C); i++) for (let j = Math.floor(A.box.y0 / C); j <= Math.floor(A.box.y1 / C); j++) for (const B of G.get(K(i, j)) ?? []) if (B.idx > A.idx) near.add(B);
+    for (const B of near) {
+      if (A.links >= MAX_LINKS) break;
+      if (B.links >= MAX_LINKS || seen.has(A.idx * 1e6 + B.idx)) continue;
+      if (B.box.x0 > A.box.x1 + BRIDGE_MAX || A.box.x0 > B.box.x1 + BRIDGE_MAX || B.box.y0 > A.box.y1 + BRIDGE_MAX || A.box.y0 > B.box.y1 + BRIDGE_MAX) continue;
+      seen.add(A.idx * 1e6 + B.idx);
+      // Facing edges (anti-parallel), their gap along A's normal and their overlap along A's edge.
+      const cands = [];
+      for (const ea of edgesOf(A)) for (const eb of edgesOf(B)) {
+        if (dot(ea.u, eb.u) > -0.97) continue;
+        const da = dot(sub(eb.a, ea.a), ea.n), db = dot(sub(eb.b, ea.a), ea.n), d = (da + db) / 2;
+        if (Math.abs(da - db) > 0.6 || d < -0.6 || d > BRIDGE_MAX) continue;
+        const t1 = dot(sub(eb.a, ea.a), ea.u), t2 = dot(sub(eb.b, ea.a), ea.u);
+        const s0 = Math.max(0, Math.min(t1, t2)), s1 = Math.min(ea.L, Math.max(t1, t2));
+        if (s1 - s0 < 2.5) continue;
+        cands.push({ ea, eb, d, s0, s1, touch: d < 0.6 });
+      }
+      cands.sort((p, q) => (q.touch - p.touch) || (q.s1 - q.s0) - (p.s1 - p.s0));
+      for (const c of cands) {
+        let plan = null;
+        if (c.touch) {
+          // On B's edge the same overlap, in B's own coordinates.
+          const u1 = dot(sub(add(c.ea.a, c.ea.u, c.s0), c.eb.a), c.eb.u), u2 = dot(sub(add(c.ea.a, c.ea.u, c.s1), c.eb.a), c.eb.u);
+          plan = A.top >= B.top ? steps(A, B, c.ea, c.s0, c.s1) : steps(B, A, c.eb, Math.min(u1, u2), Math.max(u1, u2));
+        } else if (c.d >= BRIDGE_MIN) plan = bridge(A, B, c.ea, c.d, c.s0, c.s1);
+        if (!plan) continue;
+        plans.push(plan); A.links++; B.links++;
+        // Later links keep clear of this one.
+        for (const F of plan.flights) for (const p of along(F.from, F.to, 1)) ctx.mark?.(p);
+        for (const Ld of plan.landings) ctx.mark?.(add(Ld.from, sub(Ld.to, Ld.from), 0.5));
+        break;
+      }
+    }
+  }
+  return plans;
 }
