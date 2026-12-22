@@ -616,6 +616,7 @@ place search and bundle/OSM file loading.
 | R | retro pixel style on / off |
 | V | hide / show trees |
 | U | blood and splatter on / off |
+| Alt+Enter | full screen on / off (also the button above the clock; Esc leaves it) |
 | M, P, H | minimap, pause traffic, show / hide the key help (it fades out 15 s after it appears) |
 | E at the booth | answer the phone (a job) |
 | K | classic mode on / off |
@@ -642,6 +643,12 @@ place search and bundle/OSM file loading.
   counts as a crash. Head-on it stops. A turn that would swing the body into something is
   refused. Vehicles you leave stay parked. Simulated traffic stops for you and for parked
   vehicles.
+- **Fright:** gunfire (people within 40 m), someone knocked down or run over (30 m) and
+  explosions (60 m) send people running (`TrafficSim.scare`): about three times their walking
+  speed for up to 9–14 s, less the further away they were. Walkers heading toward the spot turn
+  round, people waiting at a crossing give up, seated and waiting people get up; at junctions
+  they take the way leading away and keep off crossings, and one already on a crossing runs
+  across. Then they walk on as before.
 - **Pedestrians and your car:** below about 25 km/h everyone steps aside. Faster, about 60 %
   of them (fixed per pedestrian) freeze and do not. A pedestrian hit above 4 m/s (14 km/h)
   is run over: they fall, fade after 7 s and leave the simulation, and the car loses 15 % of
@@ -764,6 +771,26 @@ Phones and tablets use the touch stick, with Map, *3D* (the perspective: straigh
 tilted, like T; lit while tilted), − and + buttons: along the top in landscape, a column on the
 right edge in portrait (clear of the HUD text and the job objective). Clicks never select
 surfaces or agents in free roam (that is the generator page's inspector).
+
+**Game controllers** (`src/play/gamepad.js`; the browser's standard mapping, Xbox and
+PlayStation layouts). A controller takes over once a stick or button is used (the crosshair
+goes, hints say Y instead of E) and hands back on a key press or a mouse click. On the start
+screen A (or Menu) plays the default map.
+
+| Control | On foot | Driving |
+|---|---|---|
+| Left stick | walk where it points (north up; a full push or L3 runs) | steer |
+| Right stick | aim: face it, the left stick strafes | the tank's turret turns toward it |
+| A | jump | handbrake |
+| X, RT | fire (held: repeats) | X: the tank gun; RT: gas (analog) |
+| LT, B | | brake and reverse (analog) |
+| LB / RB | | turn the tank's turret |
+| Y | enter a vehicle, answer the phone | get out |
+| D-pad | up / down zoom, right 3D, left map | same |
+| View / Menu | key help / pause the traffic | same |
+
+**Full screen** (desktop): Alt+Enter or the button above the clock; the browser's Esc leaves
+it. Hidden on touch devices (their browsers offer their own).
 
 **Running over poles.** Lamp posts and sign posts (mapped, inferred and derived) give way to a
 vehicle faster than 3 m/s (11 km/h); slower, they stop it like any post. The pole leaves the
@@ -1176,6 +1203,14 @@ pedestrian down and raises the heat, at heat 2 a police car arrives and drives (
 lit), an arrest sends the player back to the booth with no heat or police, and the tank can be
 entered (heat 3), its turret turned and its gun fired. Classic mode stays on while you sit in
 the tank.
+
+Fright (Node, every case with traffic): people within 30 m of a shot run; a walker 6 m short
+of it is more than 9 m away 4 s later (about 24 m), most of them gain more than 4 m, and all
+are calm again after 16 s. (e2e): classic-mode shots leave people running.
+
+Game controller and full screen (e2e, a fake standard gamepad): A starts the default map, the
+left stick walks north, Y takes the car next to you, RT drives it, a key press hands back to
+the keyboard; Alt+Enter enters and leaves full screen and lights the button.
 
 Running over poles (Node): at 50 km/h a car takes down a lamp post (losing more than 15 % of
 its speed) and then a sign post, which no longer block; a car creeping into a lamp post is

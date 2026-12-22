@@ -42,7 +42,8 @@ No build step; three.js and earcut are vendored.
 - Top-down camera, minimap, district names
 - Phone-booth jobs
 - Classic mode: heat, police, weapons and a tank (a banner and an arrow show where it stands)
-- Pedestrians with textured clothes, shoes and hair
+- Pedestrians with textured clothes, shoes and hair; they run from gunfire and accidents
+- Game controller support and full screen
 - Optional blood and splatter: pedestrians can be run over, and the tyres leave red tracks
 
 <table>
@@ -105,6 +106,11 @@ start screen.
 | L | controls: mouse aim / turn and walk |
 | B | glow and colour grade |
 | U | blood and splatter |
+| Alt+Enter | full screen (or the button by the clock) |
+
+With a game controller: left stick walk / steer, right stick aim (on foot) or turret (tank),
+A jump / handbrake, Y enter / leave, X or RT fire, RT / LT gas / brake, D-pad zoom, map, 3D.
+It takes over when used; the keyboard or mouse takes back.
 
 On phones and tablets: a stick on the left points where to walk or drive (a full push runs;
 pointing behind a slow vehicle reverses), with Use, Jump / Brake, Fire and turret buttons on

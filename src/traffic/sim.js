@@ -9,6 +9,7 @@
 import { RailSim } from './rail.js';
 
 export const DT = 0.1;
+const RUN = 3.2;            // frightened pedestrians run at this multiple of their walking speed
 export const VEHICLE_TYPES = {
   car:   { L: [4.3, 4.9], W: 1.8,  H: 1.45, a: 1.7, b: 2.4, T: 1.15, s0: 2.0 },
   van:   { L: [5.1, 5.6], W: 2.0,  H: 2.05, a: 1.4, b: 2.4, T: 1.3,  s0: 2.0 },
@@ -983,7 +984,8 @@ export class TrafficSim {
     p.scale = Math.min(1, p.age / 0.8);
     if (p.state === 5 || p.state === 6) {
       const tx = p.state === 5 ? s.x : N[s.node * 3], ty = p.state === 5 ? s.y : N[s.node * 3 + 1], th = p.state === 5 ? s.h : N[s.node * 3 + 2];
-      const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy), step = p.v * DT;
+      if (p.fear > 0) p.fear -= DT;
+      const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy), step = p.v * DT * (p.fear > 0 ? RUN : 1);
       if (d <= step) {
         p.x = tx; p.y = ty; p.h = th;
         if (p.state === 5) { p.state = s.sit ? 3 : 4; p.yaw = s.yaw; } else this.idlerJoins(p);
@@ -1007,7 +1009,7 @@ export class TrafficSim {
     const alt = G.adj[node].filter(i => G.links[i].cw < 0);
     if (!alt.length) { p.out = DT; return; }
     p.seat.occ = null; p.seat = null; this.idle--;
-    const li = alt[Math.floor(this.rng() * alt.length)], l = G.links[li];
+    const li = p.fear > 0 ? this.awayLink(p, node, alt) : alt[Math.floor(this.rng() * alt.length)], l = G.links[li];
     p.link = li; p.dir = l.a === node ? 1 : -1;
     if (l.a === l.b) p.dir = 1;
     p.q = p.dir > 0 ? 0 : l.len;
@@ -1066,6 +1068,57 @@ export class TrafficSim {
     if (i >= 0) a.splice(i, 1);
   }
 
+  // Fright (shots, people run over, blasts): pedestrians within r of (x, y) run away for up to
+  // `secs` seconds (less the further they were): walkers heading toward the spot turn round,
+  // people waiting at a crossing give up, seated and waiting people get up and go. At nodes they
+  // take the way leading away and keep off crossings; on a crossing they run on across.
+  // Returns how many took fright.
+  scare(x, y, r = 35, secs = 10) {
+    const G = this.T.ped;
+    let n = 0;
+    for (const p of this.peds) {
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d > r || p.out > 0) continue;
+      p.fear = Math.max(p.fear ?? 0, secs * (1 - 0.5 * d / r));
+      p.fx = x; p.fy = y; n++;
+      if (p.seat) {
+        if (p.state === 3 || p.state === 4 || p.state === 5) {
+          if (p.seat.node >= 0) { p.state = 6; p.stay = 0; p.yaw = Math.atan2(this.T.ped.nodes[p.seat.node * 3 + 1] - p.y, this.T.ped.nodes[p.seat.node * 3] - p.x); }
+          else p.out = DT;
+        }
+        continue;
+      }
+      if (p.state === 1) {
+        // Waiting at a crossing: leave by the walking link that leads away.
+        const l = G.links[p.link], at = p.dir > 0 ? l.a : l.b;
+        this.dropFrom(this.pedWait, p);
+        p.state = 0; p.wait = 0;
+        const alt = G.adj[at].filter(i => G.links[i].cw < 0);
+        if (alt.length) {
+          const li = this.awayLink(p, at, alt), nl = G.links[li];
+          p.link = li; p.dir = nl.a === at ? 1 : -1; p.q = p.dir > 0 ? 0 : nl.len;
+        } else p.dir = -p.dir;
+        this.pedPose(p);
+        continue;
+      }
+      // Walking toward it: turn round (not in the middle of a crossing).
+      if (p.state === 0 && Math.cos(p.yaw) * (x - p.x) + Math.sin(p.yaw) * (y - p.y) > 0) p.dir = -p.dir;
+    }
+    return n;
+  }
+  // Of the links at node, the one whose first stretch leads most directly away from the fright.
+  awayLink(p, node, cand) {
+    const G = this.T.ped, N = G.nodes;
+    const ax = N[node * 3] - p.fx, ay = N[node * 3 + 1] - p.fy, al = Math.hypot(ax, ay) || 1;
+    let best = cand[0], bs = -Infinity;
+    for (const li of cand) {
+      const t = this.linkDirAt(G.links[li], node, false);
+      const sc = (t.x * ax + t.y * ay) / al - (G.links[li].cw >= 0 ? 3 : 0) + this.rng() * 0.2;
+      if (sc > bs) { bs = sc; best = li; }
+    }
+    return best;
+  }
+
   stepPeds() {
     const G = this.T.ped;
     const target = this.pedTarget();
@@ -1106,7 +1159,8 @@ export class TrafficSim {
         this.pedPose(p);
         continue;
       }
-      const sp = p.v * (p.state === 2 ? 1.15 : 1);
+      if (p.fear > 0) p.fear -= DT;
+      const sp = p.v * (p.state === 2 ? 1.15 : 1) * (p.fear > 0 ? RUN : 1);
       p.q += p.dir * sp * DT;
       p.gait += sp * DT * 3.6;
       if (p.q >= 0 && p.q <= l.len) { this.pedPose(p); continue; }
@@ -1114,13 +1168,18 @@ export class TrafficSim {
       if (p.state === 2) { this.dropFrom(this.pedOn, p); p.state = 0; p.lastCw = l.cw; p.lastCwT = this.t; }
       const node = p.dir > 0 ? l.b : l.a;
       const over = p.dir > 0 ? p.q - l.len : -p.q;
-      const li = this.choosePedLink(p, node, p.link);
+      const li = p.fear > 0 ? this.awayLink(p, node, G.adj[node].length > 1 ? G.adj[node].filter(i => i !== p.link) : G.adj[node]) : this.choosePedLink(p, node, p.link);
       const nl = G.links[li];
       p.link = li;
       p.dir = nl.a === node ? 1 : -1;
       if (nl.a === nl.b) p.dir = 1;
       p.q = p.dir > 0 ? Math.min(over, nl.len) : Math.max(nl.len - over, 0);
-      if (nl.cw >= 0) {
+      if (nl.cw >= 0 && p.fear > 0) {
+        // Running for it: straight across, no waiting.
+        p.q = p.dir > 0 ? 0 : nl.len;
+        p.state = 2;
+        this.pedOn[nl.cw].push(p);
+      } else if (nl.cw >= 0) {
         p.q = p.dir > 0 ? 0 : nl.len;
         p.state = 1; p.wait = 0;
         this.pedWait[nl.cw].push(p);

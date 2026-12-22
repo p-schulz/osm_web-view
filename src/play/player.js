@@ -138,8 +138,9 @@ export class Player {
     // Throttle, brake and reverse.
     let acc = 0;
     const brakeK = 1 - 0.3 * this.wet;
-    if (keys.up) acc = fwd < -0.5 ? S.brake * brakeK : S.acc * (1 - Math.max(0, fwd) / S.vmax);
-    else if (keys.down) acc = fwd > 0.5 ? -S.brake * brakeK : -S.acc * 0.6 * (1 + fwd / S.rev);
+    // keys.gas / keys.gasDown: analog amounts (gamepad triggers), else full.
+    if (keys.up) acc = (fwd < -0.5 ? S.brake * brakeK : S.acc * (1 - Math.max(0, fwd) / S.vmax)) * (keys.gas ?? 1);
+    else if (keys.down) acc = (fwd > 0.5 ? -S.brake * brakeK : -S.acc * 0.6 * (1 + fwd / S.rev)) * (keys.gasDown ?? 1);
     fwd += acc * dt;
     fwd -= fwd * (0.02 + (keys.up || keys.down ? 0 : 0.35)) * dt;          // drag and engine braking
     if (keys.brake) fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), S.brake * 0.55 * dt);

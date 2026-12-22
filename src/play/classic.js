@@ -273,6 +273,7 @@ export class Classic {
   blast(x, y, h, r, dmg, source = null) {
     const g = this.game, p = g.player;
     g.world.knockNear?.(x, y, r * 0.8, 10);         // lamp and sign posts go down too
+    g.sim?.scare?.(x, y, 60, 14);
     for (const q of [...(g.sim?.peds ?? [])]) {
       if (Math.abs(q.x - x) < r && Math.abs(q.y - y) < r && Math.hypot(q.x - x, q.y - y) < r) { this.knockdown(q, x, y, false, 1.4); this.crime('knockdown', q.x, q.y); }
     }
@@ -296,6 +297,7 @@ export class Classic {
   knockdown(q, fx, fy, officer = false, power = 1) {
     const g = this.game, sim = g.sim;
     if (!officer && sim?.peds.includes(q)) sim.removePed(q);
+    sim?.scare?.(q.x, q.y, 30, 10);                 // the people around run away
     const yaw = Math.atan2(q.y - fy, q.x - fx) || q.yaw;
     if (g.blood && g.gore) g.gore.hit(q.x + (q.ox ?? 0), q.y + (q.oy ?? 0), q.h, Math.cos(yaw), Math.sin(yaw), power);
     this.downed.push({ id: q.id, size: q.size ?? 1, gait: 0, state: 1, shirt: q.shirt ?? 0, shirtHex: q.shirtHex, scale: q.scale ?? 1,
@@ -315,6 +317,7 @@ export class Classic {
     if (this.cool > 0) return;
     this.cool = 0.32;
     this.stats.shots++;
+    g.sim?.scare?.(p.x, p.y, 40, 9);                // gunfire: everyone near runs
     const ox = p.x + Math.cos(p.yaw) * 0.55, oy = p.y + Math.sin(p.yaw) * 0.55, oh = p.h + 1.3;
     // Auto-aim: the target nearest the line of fire within 12 degrees and 30 m.
     let best = null, bs = Infinity;

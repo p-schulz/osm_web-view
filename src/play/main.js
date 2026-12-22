@@ -18,6 +18,7 @@ import { PRESET_ORDER, PRESET_LABEL, dayOfYear, formatClock } from '../lighting.
 import { districtIdAt, districtChain } from '../districts.js';
 import { NavGrid } from './nav.js';
 import { Effects, Blood } from './fx.js';
+import { GamepadInput } from './gamepad.js';
 import { Jobs } from './jobs.js';
 import { Classic, maxHp } from './classic.js';
 import { TouchControls } from './touch.js';
@@ -114,7 +115,7 @@ function setControls(mode, quiet = false) {
   updateAimUI();
   if (!quiet) flash(std ? 'Controls: mouse aim' : 'Controls: turn and walk');
 }
-const aimOn = () => game.running && game.controls === 'standard' && !game.touch;
+const aimOn = () => game.running && game.controls === 'standard' && !game.touch && !pad.active;
 function updateAimUI() {
   const on = aimOn(), p = game.player, c = $('crosshair');
   document.body.classList.toggle('aiming', on);
@@ -230,6 +231,29 @@ function updateFallen(dt) {
     f.grp.quaternion.setFromAxisAngle(_axis.copy(f.axis), f.th);
   }
 }
+
+// ---------- game controllers ----------
+// A controller takes over once a stick or button is used (see gamepad.js); the keyboard or
+// mouse hands control back.
+const pad = new GamepadInput({
+  use: () => useAction(),
+  jump: () => { if (game.player?.mode === 'foot' && !game.classic?.frozen) game.player.jump(); },
+  fire: () => { if (!game.classic?.frozen) game.classic?.fire(); },
+  turret: d => { if (game.classic) game.classic.turret = d; },
+  aim: pt => { game.padAim = pt; },
+  zoom: f => { game.zoom = Math.min(3, Math.max(0.35, game.zoom * f)); },
+  map: () => { $('minimap').hidden = !$('minimap').hidden; },
+  tilt: () => { game.tilt = !game.tilt; $('tTilt').classList.toggle('on', game.tilt); },
+  help: () => showKeys($('keys').hidden),
+  pause: () => { game.paused = !game.paused; flash(game.paused ? 'Traffic paused' : 'Traffic running'); },
+  start: () => { if (!$('defaultMap').hidden && !$('btn-default').disabled) playDefault(); },
+  activated: id => { updateAimUI(); if (game.running) flash(`Controller: ${id.replace(/\s*\(.*$/, '').slice(0, 40) || 'connected'}. Y enters a vehicle, A jumps, RT fires; the keyboard or mouse takes over again.`); },
+});
+game.pad = pad;
+const handBack = () => { if (pad.active) { pad.active = false; updateAimUI(); } };
+window.addEventListener('keydown', handBack, { capture: true });
+window.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') handBack(); }, { capture: true });
+window.addEventListener('gamepadconnected', e => { if (game.running) flash(`Controller found: press any button to play with it.`); void e; });
 
 // ---------- touch ----------
 // On phones and tablets: stick and buttons (see touch.js), shadows off by default and a
@@ -352,7 +376,7 @@ function start(result, opts, traffic) {
   const starter = spawnCarNear();
   buildMinimap();
   $('start').hidden = true;
-  for (const id of ['hud', 'minimap', 'clock', 'money', 'touch']) $(id).hidden = false;
+  for (const id of ['hud', 'minimap', 'clock', 'money', 'touch', 'btnFull']) $(id).hidden = false;
   showKeys();
   game.running = true;
   setControls(game.controls, true);
@@ -524,8 +548,23 @@ if (!location.hash.includes('handoff')) {
 // ---------- input ----------
 const keys = { up: false, down: false, left: false, right: false, run: false, brake: false };
 const MAP = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', ShiftLeft: 'run', ShiftRight: 'run', Space: 'brake' };
+// ---------- full screen (desktop) ----------
+// Alt+Enter or the button by the clock; Esc (the browser's own) leaves it too.
+function toggleFullscreen() {
+  const d = document, el = d.documentElement;
+  if (d.fullscreenElement || d.webkitFullscreenElement) { (d.exitFullscreen ?? d.webkitExitFullscreen)?.call(d); return; }
+  const req = el.requestFullscreen ?? el.webkitRequestFullscreen;
+  if (!req) { flash('Full screen is not available in this browser.'); return; }
+  Promise.resolve(req.call(el, { navigationUI: 'hide' })).catch(() => flash('Full screen was refused by the browser.'));
+}
+const syncFull = () => { const on = !!(document.fullscreenElement || document.webkitFullscreenElement); $('btnFull').classList.toggle('on', on); $('btnFull').setAttribute('aria-pressed', String(on)); };
+document.addEventListener('fullscreenchange', syncFull);
+document.addEventListener('webkitfullscreenchange', syncFull);
+$('btnFull').addEventListener('click', e => { toggleFullscreen(); e.currentTarget.blur(); });
+
 window.addEventListener('keydown', e => {
   if (!game.running || e.target.closest?.('input, select')) return;
+  if (e.code === 'Enter' && e.altKey) { toggleFullscreen(); e.preventDefault(); return; }
   const k = MAP[e.code];
   if (e.code === 'Space' && !e.repeat && game.player?.mode === 'foot' && !game.classic?.frozen) game.player.jump();
   if (k) { keys[k] = true; e.preventDefault(); return; }
@@ -712,6 +751,7 @@ viewer.onTick = () => {
   const now = performance.now();
   const dt = Math.min(0.1, (now - game.last) / 1000);
   game.last = now;
+  const padIn = pad.input(game.player, dt, game.running);
   if (!game.running) return;
   const p = game.player, sim = game.sim, C = game.classic;
   const others = boxesNear(p.x, p.y, 25, p.car);
@@ -719,7 +759,12 @@ viewer.onTick = () => {
   const steps = Math.ceil(dt / 0.02);
   const std = aimOn();
   if (std) updateAim(p);
-  const input = touch.on ? touch.input(p, keys, dt) : std ? aimKeys(p) : keys;
+  const input = padIn ?? (touch.on ? touch.input(p, keys, dt) : std ? aimKeys(p) : keys);
+  // The tank's turret toward the controller's right stick.
+  if (padIn && p.mode === 'car' && p.car.type === 'tank' && game.padAim) {
+    const err = wrapA(Math.atan2(game.padAim.y - p.car.y, game.padAim.x - p.car.x) - p.car.yaw - (p.car.turretYaw ?? 0));
+    C.turret = Math.abs(err) < 0.02 ? 0 : Math.max(-1, Math.min(1, err / (1.6 * Math.max(dt, 1e-3))));
+  }
   if (std) {
     C.aim = aim.has ? aim.world : null;
     if (aim.firing && !C.frozen) C.fire();                 // held: the weapon's cooldown sets the rate
@@ -844,13 +889,13 @@ function updateHud() {
   if (p.mode === 'car') {
     $('mode').textContent = `Driving · ${p.car.police ? 'police car' : p.car.type}`;
     $('speed').innerHTML = `${Math.round(p.speed * 3.6)}<small>km/h</small>`;
-    $('hint').textContent = p.speed > 4 || game.touch ? '' : 'E to get out';
+    $('hint').textContent = p.speed > 4 || game.touch ? '' : `${pad.active ? 'Y' : 'E'} to get out`;
     if (game.touch) touch.sync({ mode: 'car', action: 'Exit', ready: p.speed <= 4, classic: C.on, tank: p.car.type === 'tank' });
   } else {
     $('mode').textContent = 'On foot';
     $('speed').innerHTML = '';
     const v = nearestVehicle(2.2), ring = J.state === 'ringing' && J.nearBooth();
-    const E = game.touch ? 'Tap' : 'E';
+    const E = game.touch ? 'Tap' : pad.active ? 'Y' : 'E';
     $('hint').textContent = ring ? `${E} to answer the phone` : v ? `${E} to take over this ${v.police ? 'police car' : v.type}` : '';
     if (game.touch) touch.sync({ mode: 'foot', action: ring ? 'Answer' : 'Enter', ready: !!(ring || v), classic: C.on, tank: false });
   }

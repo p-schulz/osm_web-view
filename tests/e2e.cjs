@@ -288,8 +288,11 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   await play.waitForTimeout(500);
   await play.evaluate(() => { window.__game.classic.cool = 0; });
   await play.keyboard.press('KeyQ');
-  const shot = await play.evaluate(() => ({ downed: window.__game.classic.downed.length, heat: window.__game.classic.heat, shots: window.__game.classic.stats.shots }));
+  const shot = await play.evaluate(() => ({ downed: window.__game.classic.downed.length, heat: window.__game.classic.heat, shots: window.__game.classic.stats.shots,
+    afraid: window.__game.sim.peds.filter(q => q.fear > 0).length, near: window.__game.sim.peds.filter(q => Math.hypot(q.x - window.__game.player.x, q.y - window.__game.player.y) < 30).length }));
   ok(cl.on && cl.hud && cl.tank && shot.downed >= 1 && shot.shots === 2 && shot.heat >= 0.6, `classic mode, pistol ${JSON.stringify([cl, shot])}`);
+  ok(shot.near === 0 || shot.afraid >= 1, `people flee from gunfire ${JSON.stringify(shot)}`);
+  console.log(`fright: ${shot.afraid} people running from the shots (${shot.near} within 30 m)`);
   await play.evaluate(() => { const C = window.__game.classic; C.heat = 2.5; C.seen = 0; });
   const chase = await play.waitForFunction(() => window.__game.classic.police.some(u => u.drv.speed > 1), null, { timeout: 60000 }).then(() => true).catch(() => false);
   const pol = await play.evaluate(() => ({ units: window.__game.classic.police.length, badges: document.querySelectorAll('#heatBadges b.on').length }));
@@ -516,6 +519,54 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
     await ph.screenshot({ path: path.join(outDir, 'phone-tilt.png') });
     console.log(`touch: walked ${(b.y - a.y).toFixed(1)} m north by stick, ${c.shots} shot, entered a car with Use`);
     await phone.close();
+  }
+  // A game controller (a fake standard gamepad): A starts the default map, the left stick walks
+  // north, Y takes the car next to you, RT drives it; a key press hands back to the keyboard.
+  // Alt+Enter switches to full screen and back.
+  {
+    const pg = await browser.newPage({ viewport: { width: 1100, height: 700 } });
+    pg.on('pageerror', e => errors.push('gamepad: ' + e.message));
+    await pg.addInitScript(() => {
+      const pad = { id: 'Test pad (STANDARD GAMEPAD)', index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0, 0, 0, 0],
+        buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })) };
+      window.__pad = pad;
+      navigator.getGamepads = () => [pad, null, null, null];
+    });
+    await pg.route(/osm-files\/map\.osm$/, route => route.fulfill({ contentType: 'application/xml', body: oakland }));
+    await pg.goto(BASE + 'play.html');
+    await pg.waitForSelector('#defaultMap:not([hidden])', { timeout: 10000 });
+    const btn = (i, v) => pg.evaluate(([i, v]) => { window.__pad.buttons[i] = { pressed: v > 0.5, touched: v > 0, value: v }; }, [i, v]);
+    const stick = (i, v) => pg.evaluate(([i, v]) => { window.__pad.axes[i] = v; }, [i, v]);
+    const tap = async i => { await btn(i, 1); await pg.waitForTimeout(250); await btn(i, 0); await pg.waitForTimeout(150); };
+    await tap(0);
+    const started = await pg.waitForFunction(() => window.__game?.running, null, { timeout: 60000 }).then(() => true).catch(() => false);
+    const a = await pg.evaluate(() => ({ y: window.__game.player.y, active: window.__game.pad.active }));
+    await stick(1, -1);
+    await pg.waitForFunction(y0 => window.__game.player.y - y0 > 1.5, a.y, { timeout: 30000 }).catch(() => {});
+    await stick(1, 0);
+    const b = await pg.evaluate(() => ({ y: window.__game.player.y }));
+    await pg.evaluate(() => { const g = window.__game, q = g.player, v = g.parked.find(c => c.starter) ?? g.parked.find(c => c.curb);
+      q.x = v.x - Math.sin(v.yaw) * (v.W / 2 + 0.7); q.y = v.y + Math.cos(v.yaw) * (v.W / 2 + 0.7); q.h = v.h; });
+    await pg.waitForTimeout(300);
+    const hint = await pg.textContent('#hint');
+    await tap(3);
+    const mode = await pg.evaluate(() => window.__game.player.mode);
+    await btn(7, 1);
+    await pg.waitForFunction(() => window.__game.player.speed > 3, null, { timeout: 30000 }).catch(() => {});
+    const sp = await pg.evaluate(() => +window.__game.player.speed.toFixed(1));
+    await btn(7, 0);
+    await pg.keyboard.press('KeyM');
+    const back = await pg.evaluate(() => !window.__game.pad.active);
+    await pg.keyboard.press('Alt+Enter');
+    const fsOn = await pg.waitForFunction(() => !!document.fullscreenElement, null, { timeout: 5000 }).then(() => true).catch(() => false);
+    const btnOn = await pg.evaluate(() => document.querySelector('#btnFull').classList.contains('on'));
+    await pg.keyboard.press('Alt+Enter');
+    const fsOff = await pg.waitForFunction(() => !document.fullscreenElement, null, { timeout: 5000 }).then(() => true).catch(() => false);
+    const pad = { started, active: a.active, walked: +(b.y - a.y).toFixed(1), hint, mode, sp, back, fsOn, btnOn, fsOff };
+    ok(started && a.active && b.y - a.y > 1.5 && /^Y /.test(hint) && mode === 'car' && sp > 3 && back, `gamepad ${JSON.stringify(pad)}`);
+    ok(fsOn && btnOn && fsOff, `full screen ${JSON.stringify(pad)}`);
+    console.log(`gamepad: A started, walked ${pad.walked} m north by stick, Y entered the car, RT reached ${sp} m/s; full screen on and off with Alt+Enter`);
+    await pg.close();
   }
   // Without the file the button stays, and the same box comes live from Overpass.
   const nofile = await browser.newPage();

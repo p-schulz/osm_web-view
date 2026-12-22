@@ -613,6 +613,27 @@ function trafficChecks(c, out) {
     check(s.seatArrivals > 0 && s.seatLeaves > 0, 'pedestrians arrive at and leave seats');
   }
   // Deterministic for a seed.
+  // Fright: people near a shot run away from it (several times their walking speed), and come
+  // back to a walk once it has passed.
+  {
+    const fs = new TrafficSim(structuredClone(T), { seed: 4, warmup: 20, vehicles: false });
+    const walker = fs.peds.find(p => p.state === 0 && !p.seat && p.age > 2);
+    if (walker) {
+      const x = walker.x + Math.cos(walker.yaw) * 6, y = walker.y + Math.sin(walker.yaw) * 6;
+      const near = fs.peds.filter(p => Math.hypot(p.x - x, p.y - y) < 30);
+      const d0 = near.map(p => Math.hypot(p.x - x, p.y - y));
+      const n = fs.scare(x, y, 30, 10);
+      for (let i = 0; i < 40; i++) fs.tick();
+      const alive = near.map((p, i) => [p, d0[i]]).filter(([p]) => fs.peds.includes(p) && !p.seat);
+      const gained = alive.map(([p, d]) => Math.hypot(p.x - x, p.y - y) - d);
+      const away = gained.filter(g => g > 4).length;
+      const wd = Math.hypot(walker.x - x, walker.y - y);
+      for (let i = 0; i < 120; i++) fs.tick();
+      const calm = fs.peds.every(p => !(p.fear > 0));
+      check(n >= 1 && wd > 9 && away >= Math.ceil(alive.length * 0.6) && calm, `fright: ${JSON.stringify({ n, walkerFrom6: +wd.toFixed(1), away, of: alive.length, calm })}`);
+      console.log(`  fright: ${n} people within 30 m of a shot; the walker 6 m from it is ${wd.toFixed(1)} m away after 4 s; ${away}/${alive.length} gained more than 4 m; calm again after 16 s ${calm}`);
+    }
+  }
   const runA = new TrafficSim(structuredClone(T), { seed: 5, warmup: 5 }), runB = new TrafficSim(structuredClone(T), { seed: 5, warmup: 5 });
   for (let i = 0; i < 200; i++) { runA.tick(); runB.tick(); }
   check(JSON.stringify(runA.stats()) === JSON.stringify(runB.stats()) && runA.vehicles.every((v, i) => v.x === runB.vehicles[i]?.x), 'simulation not deterministic');
