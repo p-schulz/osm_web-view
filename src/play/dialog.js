@@ -12,6 +12,8 @@ export const CONTACTS = {
   garage: { name: 'Kessler · the garage', colour: '#3c6fb4', face: null },   // car deliveries
   runner: { name: 'Dex', colour: '#4f9a52', face: null },                    // checkpoint runs
   tipster: { name: 'A voice on the line', colour: '#6c6f76', face: null },   // tips (the tank)
+  scanner: { name: 'Police scanner', colour: '#3b5bd6', face: null },        // heat rising
+  self: { name: 'You', colour: '#ff7a1a', face: null },                      // your own warnings
 };
 
 const CPS = 42;            // characters per second while typing

@@ -9,6 +9,9 @@ import { VEHICLE_TYPES } from '../traffic/sim.js';
 // Hit points: a car takes about four crashes at 50 km/h, ten at 30 km/h, or a dozen pistol
 // rounds before it burns.
 const HP = { car: 260, van: 320, bus: 520, truck: 520, tank: 2500 };
+// The police scanner as the heat rises (levels 1-5).
+const SCANNER = [null, 'All units: suspect wanted for questioning in the area.', 'All units: suspect is armed. Approach with care.',
+  'All units: pursuit in progress. Requesting backup.', 'All units: shots fired. Roadblocks authorised.', 'All units: use every means available.'];
 const TANK_HINT = 45;   // seconds the arrow points to the tank after classic mode starts
 const COMPASS = ['east', 'north-east', 'north', 'north-west', 'west', 'south-west', 'south', 'south-east'];
 const POLICE_HP = 340;
@@ -98,7 +101,7 @@ export class Classic {
     const before = this.level;
     this.heat = Math.min(5.99, this.heat + add);
     if (seen || kind === 'police') this.seen = 0;
-    if (this.level > before) this.ctx.flash(this.level === 1 ? 'The police are on to you.' : `Heat ${this.level}.`);
+    if (this.level > before) this.ctx.say?.({ who: 'scanner', text: SCANNER[this.level] ?? `All units: heat level ${this.level}.` });
   }
 
   // ---------- police ----------
@@ -246,7 +249,7 @@ export class Classic {
       v.burn = v === this.game.player.car ? 4 : 2.2;
       v.siren = false;
       this.burning.push(v);
-      if (v === this.game.player.car) this.ctx.flash('The car is on fire. Get out.');
+      if (v === this.game.player.car) this.ctx.say?.({ who: 'self', text: "It's on fire. Get out, now." }, { replace: true });
     }
   }
   // Traffic vehicles leave the simulation once wrecked; the wreck stays where it is.
@@ -458,7 +461,7 @@ export class Classic {
   // Entering a vehicle: carjacking in front of the police, the tank.
   entered(v, fromTraffic) {
     if (!this.on) return;
-    if (v === this.tank) { this.heat = Math.max(this.heat, 3); this.seen = 0; this.ctx.flash(this.game.touch ? 'Army property. Heat 3. Fire shoots the gun, the arrows turn the turret.' : 'Army property. Heat 3. Q fires the gun, Z / X turn the turret.'); }
+    if (v === this.tank) { this.heat = Math.max(this.heat, 3); this.seen = 0; this.ctx.say?.({ who: 'tipster', text: "That's army property. They'll send everything they have." }, { replace: true }); }
     else if (fromTraffic) this.crime('carjack', v.x, v.y);
     else if (v.police) this.crime('police', v.x, v.y);
   }

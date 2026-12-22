@@ -50,18 +50,9 @@ window.__game = game;   // for automated tests
 window.__viewer = viewer;
 
 function setStatus(msg, kind = '') { const s = $('status'); s.textContent = msg; s.className = kind; }
-let flashTimer;
-function flash(msg) { const f = $('flash'); f.textContent = msg; f.hidden = false; clearTimeout(flashTimer); flashTimer = setTimeout(() => (f.hidden = true), Math.max(1800, msg.length * 55)); }
-// The key help fades out 15 s after it is shown (at the start and on H).
-let keysTimer, keysHide;
-function showKeys(on = true) {
-  const k = $('keys');
-  clearTimeout(keysTimer); clearTimeout(keysHide);
-  k.classList.remove('fade');
-  k.hidden = !on;
-  if (on) keysTimer = setTimeout(() => { k.classList.add('fade'); keysHide = setTimeout(() => (k.hidden = true), 1000); }, KEYS_SECONDS * 1000);
-}
-const KEYS_SECONDS = 15;
+// Status messages are not shown (no hint or control boxes); what matters in the game comes
+// through the dialog box (say). Kept as a no-op so the game's many call sites stay simple.
+function flash() {}
 // The dialog box at the bottom (callers, tips; src/play/dialog.js).
 const dialog = new Dialog($('dialog'));
 game.dialog = dialog;
@@ -114,8 +105,6 @@ function setControls(mode, quiet = false) {
   localStorage.setItem('osmControls', mode);
   $('startControls').value = mode;
   const std = mode === 'standard';
-  $('keysMove').innerHTML = std ? '<b>W A S D</b> or arrows move · <b>mouse</b> aim' : '<b>W/S</b> or <b>↑/↓</b> move · <b>A/D</b> or <b>←/→</b> turn';
-  $('keysFire').innerHTML = std ? '<b>click</b> or <b>Q</b> fire' : '<b>Q</b> fire · <b>Z/X</b> turret';
   if (game.classic) { game.classic.aim = null; game.classic.turret = 0; }
   updateAimUI();
   if (!quiet) flash(std ? 'Controls: mouse aim' : 'Controls: turn and walk');
@@ -249,7 +238,6 @@ const pad = new GamepadInput({
   zoom: f => { game.zoom = Math.min(3, Math.max(0.35, game.zoom * f)); },
   map: () => { $('minimap').hidden = !$('minimap').hidden; },
   tilt: () => { game.tilt = !game.tilt; $('tTilt').classList.toggle('on', game.tilt); },
-  help: () => showKeys($('keys').hidden),
   skip: () => dialog.skip(),
   pause: () => { game.paused = !game.paused; flash(game.paused ? 'Traffic paused' : 'Traffic running'); },
   start: () => { if (!$('defaultMap').hidden && !$('btn-default').disabled) playDefault(); },
@@ -383,7 +371,6 @@ function start(result, opts, traffic) {
   buildMinimap();
   $('start').hidden = true;
   for (const id of ['hud', 'minimap', 'clock', 'money', 'touch', 'btnFull']) $(id).hidden = false;
-  showKeys();
   game.running = true;
   setControls(game.controls, true);
   if (game.classicStart) setClassic(true);
@@ -401,7 +388,6 @@ function setShadows(on, quiet = false) {
 function setClassic(on) {
   if (!game.classic.setEnabled(on)) return;
   $('classicHud').hidden = !on;
-  $('classicKeys').hidden = !on;
 }
 // A delivered car is driven into the garage: the player gets out and it fades away.
 function deliverCar(car) {
@@ -587,7 +573,6 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'KeyP') { game.paused = !game.paused; flash(game.paused ? 'Traffic paused' : 'Traffic running'); }
   else if (e.code === 'KeyL') setControls(game.controls === 'standard' ? 'turn' : 'standard');
   else if (e.code === 'KeyY') setTrafficRadius(TRAFFIC_R[(TRAFFIC_R.indexOf(game.trafficR) + 1) % TRAFFIC_R.length]);
-  else if (e.code === 'KeyH') showKeys($('keys').hidden);
   else if (e.code === 'KeyN') {
     // Next preset after the current clock time, reached by running the clock forward.
     const h = viewer.clock.hour, next = PRESET_ORDER.map(n => [n, ((viewer.presetHour(n) - h) % 24 + 24) % 24]).filter(x => x[1] > 0.2).sort((a, b) => a[1] - b[1])[0];
@@ -897,14 +882,11 @@ function updateHud() {
   if (p.mode === 'car') {
     $('mode').textContent = `Driving · ${p.car.police ? 'police car' : p.car.type}`;
     $('speed').innerHTML = `${Math.round(p.speed * 3.6)}<small>km/h</small>`;
-    $('hint').textContent = p.speed > 4 || game.touch ? '' : `${pad.active ? 'Y' : 'E'} to get out`;
     if (game.touch) touch.sync({ mode: 'car', action: 'Exit', ready: p.speed <= 4, classic: C.on, tank: p.car.type === 'tank' });
   } else {
     $('mode').textContent = 'On foot';
     $('speed').innerHTML = '';
     const v = nearestVehicle(2.2), ring = J.state === 'ringing' && J.nearBooth();
-    const E = game.touch ? 'Tap' : pad.active ? 'Y' : 'E';
-    $('hint').textContent = ring ? `${E} to answer the phone` : v ? `${E} to take over this ${v.police ? 'police car' : v.type}` : '';
     if (game.touch) touch.sync({ mode: 'foot', action: ring ? 'Answer' : 'Enter', ready: !!(ring || v), classic: C.on, tank: false });
   }
   $('moneyVal').textContent = `$${game.money.toLocaleString('en')}`;

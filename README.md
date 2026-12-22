@@ -101,7 +101,7 @@ start screen.
 | N, , / . | time of day |
 | G | weather (clear, fog, rain, snow, blizzard, changing) |
 | R | retro style |
-| M, P, H | map, pause traffic, help (fades after 15 s) |
+| M, P | map, pause traffic |
 | Y | traffic radius (150, 250, 400, 600 m, whole map) |
 | L | controls: mouse aim / turn and walk |
 | B | glow and colour grade |

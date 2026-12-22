@@ -617,7 +617,7 @@ place search and bundle/OSM file loading.
 | V | hide / show trees |
 | U | blood and splatter on / off |
 | Alt+Enter | full screen on / off (also the button above the clock; Esc leaves it) |
-| M, P, H | minimap, pause traffic, show / hide the key help (it fades out 15 s after it appears) |
+| M, P | minimap, pause traffic |
 | E at the booth | answer the phone (a job) |
 | K | classic mode on / off |
 | Q | classic mode: fire the pistol (on foot) or the tank gun |
@@ -629,7 +629,10 @@ place search and bundle/OSM file loading.
   hedges and walls (they block up to their mapped or default height: fence and hedge 1.4 m,
   wall 1.8 m, guard rail 0.8 m; walking never passes them, city walls of 4 m stay in the way),
   over cars and vans (not buses or trucks), and onto roofs up to about 2.3 m. In the air the
-  feet must clear a building's edge. In classic mode a fall of more than 4 m hurts (11 health
+  feet must clear a building's edge. Landing looks for the surface below where each falling
+  step began (a fast fall crosses a roof in one step) or up to 0.6 m above (drifting into a
+  raised edge or a rooftop unit lands on it); under stairs inside a building the walking grid
+  keeps the roof as the lower layer. In classic mode a fall of more than 4 m hurts (11 health
   per metre beyond that).
 - **Roofs:** building roofs are walkable. Reach them by the roof stairs (see below; yellow
   lines on the minimap), then walk across, jump over parapets, drop onto lower roofs next
@@ -721,7 +724,14 @@ the tank. The names and lines are original. Portraits are placeholders for now: 
 shoulders silhouette on the speaker's colour with their initial and faint scanlines. A
 portrait image can be set per speaker (`CONTACTS.<id>.face`, an image URL); the frame shows it
 instead (72 px square, pixelated scaling). The box sits clear of the minimap on desktop and
-above the buttons and clear of the button column on phones; the key help hides while it shows.
+above the buttons and clear of the button column on phones.
+
+**No hint or control boxes.** The game shows no key help, no hint line under the speed and no
+message box for status changes (shadows on, traffic paused, out of reach, ...); the controls
+are in this reference and the README. What matters in the game comes through the dialog box:
+the job callers, the tank tip, the police scanner as the heat rises (one line per level), and
+your own warning when your car is on fire. Big banners stay for job titles and results,
+arrests and knock-outs, and district names.
 
 **Classic mode** (start-screen checkbox, *Free roam in classic mode* under *Free roam ↗* on
 the generator page, or K in the game; `src/play/classic.js`). Police, heat, a pistol and a tank:
@@ -788,7 +798,7 @@ surfaces or agents in free roam (that is the generator page's inspector).
 
 **Game controllers** (`src/play/gamepad.js`; the browser's standard mapping, Xbox and
 PlayStation layouts). A controller takes over once a stick or button is used (the crosshair
-goes, hints say Y instead of E) and hands back on a key press or a mouse click. On the start
+goes) and hands back on a key press or a mouse click. On the start
 screen A (or Menu) plays the default map.
 
 | Control | On foot | Driving |
@@ -801,7 +811,7 @@ screen A (or Menu) plays the default map.
 | LB / RB | | turn the tank's turret |
 | Y | enter a vehicle, answer the phone | get out |
 | D-pad | up / down zoom, right 3D, left map | same |
-| View / Menu | key help / pause the traffic | same |
+| Menu | pause the traffic | same |
 
 **Full screen** (desktop): Alt+Enter or the button above the clock; the browser's Esc leaves
 it. Hidden on touch devices (their browsers offer their own).
@@ -1205,7 +1215,9 @@ at most twice. The e2e test picks a rail car (inspector text) and checks the sta
 Roof stairs and moving on foot (Node, every case): a walker with the free-roam physics follows
 every stair from its foot onto the roof (all 2 + 2 + 201 + 177 + 17 stairs of the five cases
 make it), and across at least 97 % of the links between roofs from one end onto the other
-roof (Monaco: 94 of 95), the stairs are no steeper than 40°, a walker stepping off the open side of a top
+roof (Monaco: 94 of 95); walkers jumping about on the roofs for 8 s (80 per case) never fall
+through a roof, and walking on a lower roof beside a flight between roofs keeps you on it (at
+most 5 % step off its edge), the stairs are no steeper than 40°, a walker stepping off the open side of a top
 landing falls and lands on the ground or a lower roof, and a jump on flat ground rises
 2.3 m and lands where it started after about 1.1 s; a running walker is stopped by a 1.4 m
 fence and by a parked car and clears both with a jump, but not a 4 m city wall. The e2e test jumps with Space and walks
@@ -1239,8 +1251,9 @@ Driving past objects (Node): a car keeps its speed between posts 0.3 m beside it
 at a post in its path, glances along a wall met at 10° at more than 8 m/s, rolls over a
 kerb-high barrier and is stopped by a fence.
 
-Tank hint and key help (e2e): classic mode on the default map starts the tank hint (arrow
-target in its green); the key help is gone after 15 s. Terrain is off by default on both pages.
+Tank hint, no hint boxes (e2e): classic mode on the default map starts the tank hint (arrow
+target in its green) with the tip in the dialog box; the page has no key help, message box or
+hint line. Terrain is off by default on both pages.
 
 Pedestrian textures (e2e): on the default map the people in view have textured torsos, legs,
 arms and heads, two legs, arms and hands each, and at least four clothing styles among them.

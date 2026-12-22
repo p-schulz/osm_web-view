@@ -443,9 +443,11 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   ok(gore.on && gore.pools === 1 && gore.splats >= 2 && gore.stored === '1' && !goreOff.on && !goreOff.shown && goreOff.stored === '0', `blood toggle ${JSON.stringify([gore, goreOff])}`);
   // Classic mode at the start: a banner says where the tank is and the edge arrow points there;
   // the key help fades out after 15 s.
-  const tankHint = await def.evaluate(() => { const C = window.__game.classic; return { hint: C.tankHint, tank: !!C.tank, target: C.hintTarget(), keys: !document.querySelector('#keys').hidden }; });
-  const keysGone = await def.waitForFunction(() => document.querySelector('#keys').hidden, null, { timeout: 30000 }).then(() => true).catch(() => false);
-  ok(tankHint.tank && tankHint.hint > 0 && tankHint.target?.color === 0x9bb06a && tankHint.keys && keysGone, `tank hint and key help ${JSON.stringify({ ...tankHint, keysGone })}`);
+  // No hint or control boxes: the key help, the message box and the hint line are gone; the
+  // tank tip comes through the dialog box.
+  const tankHint = await def.evaluate(() => { const C = window.__game.classic; return { hint: C.tankHint, tank: !!C.tank, target: C.hintTarget(),
+    boxes: ['keys', 'flash', 'hint'].filter(id => document.getElementById(id)), tip: document.querySelector('.dlgName')?.textContent }; });
+  ok(tankHint.tank && tankHint.hint > 0 && tankHint.target?.color === 0x9bb06a && tankHint.boxes.length === 0 && /voice/i.test(tankHint.tip ?? ''), `tank hint, no hint boxes ${JSON.stringify(tankHint)}`);
   // A lamp post and a sign post knocked down: they stop blocking, topple as a piece of the scene,
   // and the lamp's light goes out.
   const poles = await def.evaluate(async () => {
@@ -550,7 +552,6 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
     await pg.evaluate(() => { const g = window.__game, q = g.player, v = g.parked.find(c => c.starter) ?? g.parked.find(c => c.curb);
       q.x = v.x - Math.sin(v.yaw) * (v.W / 2 + 0.7); q.y = v.y + Math.cos(v.yaw) * (v.W / 2 + 0.7); q.h = v.h; });
     await pg.waitForTimeout(300);
-    const hint = await pg.textContent('#hint');
     await tap(3);
     const mode = await pg.evaluate(() => window.__game.player.mode);
     await btn(7, 1);
@@ -564,8 +565,8 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
     const btnOn = await pg.evaluate(() => document.querySelector('#btnFull').classList.contains('on'));
     await pg.keyboard.press('Alt+Enter');
     const fsOff = await pg.waitForFunction(() => !document.fullscreenElement, null, { timeout: 5000 }).then(() => true).catch(() => false);
-    const pad = { started, active: a.active, walked: +(b.y - a.y).toFixed(1), hint, mode, sp, back, fsOn, btnOn, fsOff };
-    ok(started && a.active && b.y - a.y > 1.5 && /^Y /.test(hint) && mode === 'car' && sp > 3 && back, `gamepad ${JSON.stringify(pad)}`);
+    const pad = { started, active: a.active, walked: +(b.y - a.y).toFixed(1), mode, sp, back, fsOn, btnOn, fsOff };
+    ok(started && a.active && b.y - a.y > 1.5 && mode === 'car' && sp > 3 && back, `gamepad ${JSON.stringify(pad)}`);
     ok(fsOn && btnOn && fsOff, `full screen ${JSON.stringify(pad)}`);
     console.log(`gamepad: A started, walked ${pad.walked} m north by stick, Y entered the car, RT reached ${sp} m/s; full screen on and off with Alt+Enter`);
     await pg.close();
