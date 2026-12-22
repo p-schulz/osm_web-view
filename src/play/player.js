@@ -118,10 +118,15 @@ export class Player {
       if (g < this.h - 0.7) { this.air = true; this.vz = 0; this.fallTop = this.h; } else this.h = g;
     }
     if (this.air) {
+      const h0 = this.h;
       this.vz -= FOOT.g * dt;
       this.h += this.vz * dt;
       this.fallTop = Math.max(this.fallTop, this.h);
-      const gr = this.world.height(this.x, this.y, this.h, 0.05);
+      // The surface below where this step started (a fast fall crosses a roof within one step,
+      // and a search from the new, lower height would only find the street under it), or one
+      // up to 0.6 m above: drifting in mid-air into a raised edge or rooftop unit lands on it
+      // instead of falling through it.
+      const gr = this.world.height(this.x, this.y, Math.max(h0, this.h), 0.6);
       const g = Number.isNaN(gr) ? this.fallTop - 60 : gr;
       if (this.vz <= 0 && this.h <= g) { this.landed = Math.max(0, this.fallTop - g); this.h = g; this.air = false; this.vz = 0; }
     }

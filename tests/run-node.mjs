@@ -439,6 +439,38 @@ function stairChecks(c, out) {
   }
   console.log(`  roof links: ${links.length - bridges} stairs between roofs, ${bridges} catwalks; ${crossed}/${links.length} crossed`);
   check(crossed >= links.length * 0.97, `roof links walkable (${crossed}/${links.length})`);
+  // Jumping about on the roofs (from the top of each stair, random turns and jumps for 8 s):
+  // nobody falls through a roof to the ground inside the building; and walking on a lower roof
+  // beside a flight up to the next roof keeps you on that roof.
+  let jumpers = 0, through = 0, beside = 0, fell = 0, seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (const s of S.slice(0, 80)) {
+    const end = s.path[s.path.length - 1], x0 = end.x + s.into.x * 3, y0 = end.y + s.into.y * 3;
+    const p = new Player(W, x0, y0, Math.atan2(s.into.y, s.into.x));
+    p.h = W.height(x0, y0, s.roof + 0.5, 1.0);
+    if (Math.abs(p.h - s.roof) > 0.5) continue;
+    jumpers++;
+    for (let t = 0; t < 8; t += 0.02) {
+      if (!p.air && rnd() < 0.08) p.jump();
+      if (rnd() < 0.02) p.yaw += (rnd() - 0.5) * 3;
+      p.update(0.02, { up: rnd() < 0.7, run: rnd() < 0.5 }, []);
+      const inside = [[0, 0], [1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2], [1, 1], [-1, -1], [1, -1], [-1, 1]].every(([dx, dy]) => W.block[W.idx(p.x + dx, p.y + dy)] > p.h + 2);
+      if (!p.air && p.h < s.roof - 2 && inside) { through++; break; }
+    }
+  }
+  for (const l of links.filter(l => l.kind === 'steps')) {
+    const a = l.path[0], b = l.path[1], L = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / L, uy = (b.y - a.y) / L;
+    const sx = a.x - l.into.x * 1.6 - ux * 0.5, sy = a.y - l.into.y * 1.6 - uy * 0.5;
+    const p = new Player(W, sx, sy, Math.atan2(uy, ux));
+    p.h = W.height(sx, sy, a.h + 0.3, 0.6);
+    if (Math.abs(p.h - a.h) > 0.4) continue;
+    beside++;
+    for (let t = 0; t < 2.5; t += 0.02) p.update(0.02, { up: true }, []);
+    if (p.h < a.h - 2) fell++;
+  }
+  console.log(`  roofs: ${jumpers} walkers jumping about, ${through} fell through a roof; ${beside} beside flights between roofs, ${fell} fell`);
+  check(through === 0, `falling through roofs (${through} of ${jumpers})`);
+  check(fell <= Math.ceil(beside * 0.05), `walking beside a flight between roofs (${fell} of ${beside} fell)`);
   // A jump on flat ground.
   const g = c.name.startsWith('synthetic') ? { x: 0, y: -60 } : { x: list[0]?.path[0].x ?? 0, y: list[0]?.path[0].y ?? 0 };
   const j = new Player(W, g.x, g.y, 0), h0 = j.h;

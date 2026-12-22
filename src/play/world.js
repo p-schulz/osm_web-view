@@ -157,6 +157,11 @@ export class WorldGrid {
       if (!this.stCnt[k]) continue;
       const h = this.stSum[k] / this.stCnt[k];
       this.footOnly[k] = 1;
+      // Two layers per cell: stairs over a roof (a flight between roofs, a top landing) would
+      // push the roof out between them and the ground. Inside a building the ground is out of
+      // reach, so there the roof stays as the lower layer.
+      const T = this.top[k], L = this.low[k];
+      if (!(h <= T) && T - L > 2 && this.block[k] > -Infinity && this.block[k] < SOLID) this.low[k] = T;
       if (!(h <= this.top[k])) this.top[k] = h;
       if (!(h >= this.low[k])) this.low[k] = h;
     }
