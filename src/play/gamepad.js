@@ -38,7 +38,7 @@ export class GamepadInput {
     const used = lx || ly || rx || ry || g.buttons.some((b, i) => val(i) > 0.3);
     if (used && !this.active) { this.active = true; this.h.activated?.(g.id); }
     const ev = {};
-    for (const k of ['A', 'X', 'Y', 'BACK', 'START', 'UP', 'DOWN', 'LEFT', 'RIGHT']) ev[k] = edge(PAD[k]);
+    for (const k of ['A', 'B', 'X', 'Y', 'BACK', 'START', 'UP', 'DOWN', 'LEFT', 'RIGHT']) ev[k] = edge(PAD[k]);
     if (!this.active) return null;
     if (!running) { if (ev.A || ev.START) this.h.start?.(); return null; }
     if (ev.Y) this.h.use();
@@ -52,6 +52,7 @@ export class GamepadInput {
     const mag = Math.min(1, Math.hypot(lx, ly)), rmag = Math.min(1, Math.hypot(rx, ry));
     if (p.mode === 'foot') {
       if (ev.A) this.h.jump();
+      if (ev.B) this.h.skip?.();                     // on to the next line of a dialog
       if (down(PAD.X) || val(PAD.RT) > 0.5) this.h.fire();
       k.run = mag > 0.85 || down(PAD.L3);
       if (rmag > 0.35) {

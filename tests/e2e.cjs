@@ -265,8 +265,10 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   await play.waitForTimeout(300);
   await play.keyboard.press('KeyE');
   await play.waitForFunction(() => window.__game.jobs.state === 'active', null, { timeout: 10000 }).catch(() => {});
-  const job = await play.evaluate(() => { const J = window.__game.jobs; return J.job && { kind: J.job.kind, n: J.job.steps.length, brief: J.job.brief, banner: document.querySelector('#bannerTitle').textContent, obj: document.querySelector('#objLabel').textContent, limit: J.job.limit }; });
+  const job = await play.evaluate(() => { const J = window.__game.jobs; return J.job && { kind: J.job.kind, n: J.job.steps.length, brief: J.job.brief, banner: document.querySelector('#bannerTitle').textContent, obj: document.querySelector('#objLabel').textContent, limit: J.job.limit,
+    dlg: { open: !document.querySelector('#dialog').hidden, name: document.querySelector('.dlgName').textContent, face: !!document.querySelector('.dlgFace svg, .dlgFace img'), lines: window.__game.dialog.queue.length + 1 } }; });
   ok(ring.state === 'ringing' && ring.booth && job?.kind === 'parcel' && job.banner === 'Courier run' && /parcel/i.test(job.obj) && job.limit > 30, `phone job ${JSON.stringify([ring, job])}`);
+  ok(job?.dlg.open && /Rosa/.test(job.dlg.name) && job.dlg.face && job.dlg.lines === 2, `the caller briefs in the dialog box ${JSON.stringify(job?.dlg)}`);
   for (let k = 0; k < (job?.n ?? 0); k++) {
     await play.evaluate(() => { const g = window.__game, J = g.jobs.job, s = J.steps[J.i], p = g.player; p.x = s.x; p.y = s.y; p.h = s.h; });
     await play.waitForFunction(k => !window.__game.jobs.job || window.__game.jobs.job.i > k, k, { timeout: 10000 }).catch(() => {});

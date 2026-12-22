@@ -67,7 +67,9 @@ export class Classic {
         const dir = COMPASS[((Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) % 8) + 8) % 8];
         const area = { military: 'on the army grounds', industrial: 'on industrial land', lot: 'in a car park', open: 'in the open' }[t.where] ?? '';
         const place = this.ctx.placeName?.(t.x, t.y);
-        this.ctx.banner?.('Army tank', `Unguarded, ${Math.round(d / 10) * 10} m ${dir}${area ? ', ' + area : ''}${place ? ' in ' + place : ''}. Follow the green arrow.`);
+        const where = `${Math.round(d / 10) * 10} m ${dir}${area ? ', ' + area : ''}${place ? ' in ' + place : ''}`;
+        if (this.ctx.say) this.ctx.say([{ who: 'tipster', text: `Word is an army tank stands unguarded, ${where}.` }, { who: 'tipster', text: "Nobody's watching it. Follow the green arrow. You didn't hear it from me." }]);
+        else this.ctx.banner?.('Army tank', `Unguarded, ${where}. Follow the green arrow.`);
       }
     } else {
       this.tankHint = 0;

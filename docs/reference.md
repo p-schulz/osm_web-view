@@ -709,6 +709,20 @@ depending on the distance. A delivered car is driven into the garage (you step o
 when the clock runs out, when the car is wrecked, or on arrest or knock-out. The phone rings
 again 6 s after each job.
 
+**Dialog box** (`src/play/dialog.js`). Callers talk in a box at the bottom of the screen: a
+portrait frame, the speaker's name in their colour and the line typed out (42 letters a
+second, on the wall clock), held long enough to read (2.2 s, or 0.3 s a word) before the next
+queued line; a blinking marker shows when more follow. A click or tap on the box, Tab or the
+controller's B (on foot) finishes the line or moves on. Each job has its caller, who briefs you
+when you answer (the job's title still comes up in large letters), speaks at each step and
+reacts to the result: Rosa at dispatch (courier runs), Kessler at the garage (car
+deliveries) and Dex (checkpoint runs); in classic mode a voice on the line tips you off about
+the tank. The names and lines are original. Portraits are placeholders for now: a head and
+shoulders silhouette on the speaker's colour with their initial and faint scanlines. A
+portrait image can be set per speaker (`CONTACTS.<id>.face`, an image URL); the frame shows it
+instead (72 px square, pixelated scaling). The box sits clear of the minimap on desktop and
+above the buttons and clear of the button column on phones; the key help hides while it shows.
+
 **Classic mode** (start-screen checkbox, *Free roam in classic mode* under *Free roam ↗* on
 the generator page, or K in the game; `src/play/classic.js`). Police, heat, a pistol and a tank:
 - **Heat** 0–5 (badges at the top right; they blink while the police see you). Crimes add to
@@ -1196,6 +1210,9 @@ landing falls and lands on the ground or a lower roof, and a jump on flat ground
 2.3 m and lands where it started after about 1.1 s; a running walker is stopped by a 1.4 m
 fence and by a parked car and clears both with a jump, but not a 4 m city wall. The e2e test jumps with Space and walks
 from a top landing onto its roof.
+
+Dialog box (e2e): answering the phone opens the box with Rosa's two-line briefing and a
+portrait placeholder.
 
 Free roam jobs and classic mode (e2e): the booth rings, E answers it, the courier job runs
 through its steps and pays; K switches classic mode on, the tank is placed, a shot knocks a

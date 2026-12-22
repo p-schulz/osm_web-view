@@ -19,6 +19,7 @@ import { districtIdAt, districtChain } from '../districts.js';
 import { NavGrid } from './nav.js';
 import { Effects, Blood } from './fx.js';
 import { GamepadInput } from './gamepad.js';
+import { Dialog } from './dialog.js';
 import { Jobs } from './jobs.js';
 import { Classic, maxHp } from './classic.js';
 import { TouchControls } from './touch.js';
@@ -61,6 +62,10 @@ function showKeys(on = true) {
   if (on) keysTimer = setTimeout(() => { k.classList.add('fade'); keysHide = setTimeout(() => (k.hidden = true), 1000); }, KEYS_SECONDS * 1000);
 }
 const KEYS_SECONDS = 15;
+// The dialog box at the bottom (callers, tips; src/play/dialog.js).
+const dialog = new Dialog($('dialog'));
+game.dialog = dialog;
+function say(lines, opts) { dialog.say(lines, opts); }
 // Large centred message (job briefings, results, arrests).
 let bannerTimer2;
 function banner(title, sub = '', kind = '') {
@@ -245,6 +250,7 @@ const pad = new GamepadInput({
   map: () => { $('minimap').hidden = !$('minimap').hidden; },
   tilt: () => { game.tilt = !game.tilt; $('tTilt').classList.toggle('on', game.tilt); },
   help: () => showKeys($('keys').hidden),
+  skip: () => dialog.skip(),
   pause: () => { game.paused = !game.paused; flash(game.paused ? 'Traffic paused' : 'Traffic running'); },
   start: () => { if (!$('defaultMap').hidden && !$('btn-default').disabled) playDefault(); },
   activated: id => { updateAimUI(); if (game.running) flash(`Controller: ${id.replace(/\s*\(.*$/, '').slice(0, 40) || 'connected'}. Y enters a vehicle, A jumps, RT fires; the keyboard or mouse takes over again.`); },
@@ -370,8 +376,8 @@ function start(result, opts, traffic) {
   // Blood and splatter (opt-in, start screen or U): stains on the ground near the body.
   game.gore = new Blood(viewer.scene, (x, y, h) => { const g = game.world.height(x, y, h, 1.5); return Number.isNaN(g) ? h : g; });
   game.gore.setVisible(game.blood);
-  game.jobs = new Jobs({ game, scene: viewer.scene, flash, banner, deliverCar, districtAt: (x, y) => (game.districts ? districtIdAt(game.districts, x, y) : -1) });
-  game.classic = new Classic({ game, nav: game.nav, fx: game.fx, jobs: game.jobs, flash, banner, lanes: () => game.jobs.lanePoints(), respawned: () => spawnCarNear(),
+  game.jobs = new Jobs({ game, scene: viewer.scene, flash, banner, deliverCar, say, districtAt: (x, y) => (game.districts ? districtIdAt(game.districts, x, y) : -1) });
+  game.classic = new Classic({ game, nav: game.nav, fx: game.fx, jobs: game.jobs, flash, banner, say, lanes: () => game.jobs.lanePoints(), respawned: () => spawnCarNear(),
     placeName: (x, y) => { const D = game.districts, id = D ? districtIdAt(D, x, y) : -1; return id >= 0 ? districtChain(D, id)[0] : null; } });
   const starter = spawnCarNear();
   buildMinimap();
@@ -565,6 +571,7 @@ $('btnFull').addEventListener('click', e => { toggleFullscreen(); e.currentTarge
 window.addEventListener('keydown', e => {
   if (!game.running || e.target.closest?.('input, select')) return;
   if (e.code === 'Enter' && e.altKey) { toggleFullscreen(); e.preventDefault(); return; }
+  if (e.code === 'Tab') { dialog.skip(); e.preventDefault(); return; }
   const k = MAP[e.code];
   if (e.code === 'Space' && !e.repeat && game.player?.mode === 'foot' && !game.classic?.frozen) game.player.jump();
   if (k) { keys[k] = true; e.preventDefault(); return; }
@@ -753,6 +760,7 @@ viewer.onTick = () => {
   game.last = now;
   const padIn = pad.input(game.player, dt, game.running);
   if (!game.running) return;
+  dialog.update(dt);
   const p = game.player, sim = game.sim, C = game.classic;
   const others = boxesNear(p.x, p.y, 25, p.car);
   // Substeps keep collisions solid at low frame rates.

@@ -169,7 +169,9 @@ export class Jobs {
     this.job = job;
     this.state = 'active';
     job.time = 0;
-    this.ctx.banner(job.title, job.brief);
+    // The title in large letters, the briefing from the caller in the dialog box.
+    if (this.ctx.say) { this.ctx.banner(job.title); this.ctx.say(job.lines.map(text => ({ who: job.who, text })), { replace: true }); }
+    else this.ctx.banner(job.title, job.brief);
     return true;
   }
   parcelJob() {
@@ -179,7 +181,8 @@ export class Jobs {
     const d = Math.hypot(A.x - b.x, A.y - b.y) + Math.hypot(B.x - A.x, B.y - A.y);
     const a = this.placeName(A.x, A.y), c = this.placeName(B.x, B.y);
     return {
-      kind: 'parcel', title: 'Courier run', brief: `Pick up a parcel ${this.on(A.x, A.y)} and drop it ${this.on(B.x, B.y)}.`,
+      kind: 'parcel', title: 'Courier run', brief: `Pick up a parcel ${this.on(A.x, A.y)} and drop it ${this.on(B.x, B.y)}.`, who: 'dispatch',
+      lines: [`Got a parcel that needs moving. Pick it up ${this.on(A.x, A.y)}.`, `Drop it ${this.on(B.x, B.y)}. You have ${Math.round(d / 4.5 + 60)} seconds. Don't shake it.`],
       steps: [{ ...A, label: `Pick up the parcel · ${a}`, color: COL.pickup, r: 3.5, msg: 'Parcel collected.' }, { ...B, label: `Deliver the parcel · ${c}`, color: COL.drop, r: 3.5 }],
       i: 0, limit: Math.round(d / 4.5 + 60), reward: Math.round((120 + d * 0.6) / 10) * 10,
     };
@@ -192,7 +195,8 @@ export class Jobs {
     const d1 = Math.hypot(car.x - b.x, car.y - b.y), d2 = Math.hypot(D.x - car.x, D.y - car.y);
     car.job = true;
     return {
-      kind: 'car', car, title: 'Car delivery', brief: `Collect the ${colourName(car.color)} ${car.type} parked ${this.on(car.x, car.y)} and bring it to the garage ${this.on(D.x, D.y)}. In one piece.`,
+      kind: 'car', car, title: 'Car delivery', brief: `Collect the ${colourName(car.color)} ${car.type} parked ${this.on(car.x, car.y)} and bring it to the garage ${this.on(D.x, D.y)}. In one piece.`, who: 'garage',
+      lines: [`There's a ${colourName(car.color)} ${car.type} parked ${this.on(car.x, car.y)}. Nobody's using it.`, `Bring it to my garage ${this.on(D.x, D.y)}. In one piece, or don't come back.`],
       steps: [{ car, label: `Get the ${colourName(car.color)} ${car.type} · ${a}`, color: COL.car, msg: 'Got the car. Now to the garage.' }, { ...D, label: `Drop the car at the garage · ${c}`, color: COL.drop, r: 6 }],
       i: 0, limit: Math.round(d1 / 4.5 + d2 / 7 + 75), reward: Math.round((200 + d2 * 0.8) / 10) * 10,
     };
@@ -209,7 +213,8 @@ export class Jobs {
       from = q;
     }
     return {
-      kind: 'run', title: 'Checkpoint run', brief: `Three markers, one after the other, each against its own clock. First: ${this.placeName(steps[0].x, steps[0].y)}.`,
+      kind: 'run', title: 'Checkpoint run', brief: `Three markers, one after the other, each against its own clock. First: ${this.placeName(steps[0].x, steps[0].y)}.`, who: 'runner',
+      lines: ['Three markers, one after the other, each on its own clock.', `First one: ${this.placeName(steps[0].x, steps[0].y)}. Go. Don't stop for anything.`],
       steps, i: 0, limit: steps[0].limit, reward: Math.round((150 + total * 0.5) / 10) * 10,
     };
   }
@@ -248,7 +253,7 @@ export class Jobs {
     if (!reached) return;
     if (J.i < J.steps.length - 1) {
       J.i++;
-      if (s.msg) this.ctx.flash(s.msg);
+      if (s.msg) { if (this.ctx.say) this.ctx.say({ who: J.who, text: s.msg }); else this.ctx.flash(s.msg); }
       if (J.kind === 'run') { J.limit = J.steps[J.i].limit; J.time = 0; }
       return;
     }
@@ -260,11 +265,15 @@ export class Jobs {
     this.game.money += J.reward;
     this.done++;
     this.ctx.banner('Job done', `+$${J.reward.toLocaleString('en')}`, 'good');
+    const thanks = { dispatch: 'Delivered. Nice and quiet, just how I like it.', garage: 'Not a scratch. You might have a future in this.', runner: 'Not bad. Not bad at all.' }[J.who];
+    this.ctx.say?.({ who: J.who, text: `${thanks} $${J.reward.toLocaleString('en')} is yours.` }, { replace: true });
     this.end();
   }
   fail(reason) {
     if (this.state !== 'active') return;
     this.ctx.banner('Job failed', reason, 'bad');
+    const J = this.job, gripe = { dispatch: 'I had a customer waiting. Next time, be on time.', garage: 'I asked for one thing. One.', runner: 'Too slow. Come back when you can drive.' }[J?.who];
+    if (gripe) this.ctx.say?.({ who: J.who, text: gripe }, { replace: true });
     this.end();
   }
   end() {

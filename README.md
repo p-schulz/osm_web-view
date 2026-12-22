@@ -40,7 +40,7 @@ No build step; three.js and earcut are vendored.
 - Cars glance off walls and squeeze past posts, trees and bollards; lamp posts and street signs can be run over
 - Mouse aim on desktop, touch controls on phones
 - Top-down camera, minimap, district names
-- Phone-booth jobs
+- Phone-booth jobs, briefed by their callers in a dialog box with a portrait frame
 - Classic mode: heat, police, weapons and a tank (a banner and an arrow show where it stands)
 - Pedestrians with textured clothes, shoes and hair; they run from gunfire and accidents
 - Game controller support and full screen
@@ -107,6 +107,7 @@ start screen.
 | B | glow and colour grade |
 | U | blood and splatter |
 | Alt+Enter | full screen (or the button by the clock) |
+| Tab | next line in the dialog box (or click it) |
 
 With a game controller: left stick walk / steer, right stick aim (on foot) or turret (tank),
 A jump / handbrake, Y enter / leave, X or RT fire, RT / LT gas / brake, D-pad zoom, map, 3D.
