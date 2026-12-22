@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { glowTexture } from '../materials.js';
 import { vehicleShape, partFaces } from './shapes.js';
 import { skinMaterial, partGeometry, vehicleShadowTexture } from './skins.js';
+import { pedBoxGeometry, pedMaterial, PED_VARIANTS } from './peds.js';
 
 const SEM = {
   car: 0x00008e, van: 0x00008e, truck: 0x000046, bus: 0x003c64,
@@ -44,8 +45,9 @@ function wearOf(v) {
 class Pool {
   // Growable instanced mesh with an owner per instance (for picking).
   // skinned: per-instance atlas cells and wear (aCells, aWear) for the skinned materials.
-  constructor(group, geometry, material, name, cast = true, skinned = false) {
-    this.group = group; this.geometry = geometry; this.material = material; this.name = name; this.cast = cast; this.skinned = skinned;
+  // vars: a per-instance texture row (aVar) for the pedestrian materials.
+  constructor(group, geometry, material, name, cast = true, skinned = false, vars = false) {
+    this.group = group; this.geometry = geometry; this.material = material; this.name = name; this.cast = cast; this.skinned = skinned; this.vars = vars;
     this.cap = 0; this.mesh = null; this.n = 0; this.owner = [];
     this.ensure(256);
   }
@@ -68,15 +70,23 @@ class Pool {
       this.geometry.setAttribute('aCells', cells); this.geometry.setAttribute('aWear', wear);
       this.cells = cells; this.wear = wear;
     }
+    if (this.vars) {
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1);
+      if (this.aVar) a.array.set(this.aVar.array);
+      a.setUsage(THREE.DynamicDrawUsage);
+      this.geometry.setAttribute('aVar', a);
+      this.aVar = a;
+    }
     if (this.mesh) { mesh.renderOrder = this.mesh.renderOrder; mesh.visible = this.mesh.visible; this.group.remove(this.mesh); this.mesh.dispose(); }
     this.group.add(mesh);
     this.mesh = mesh; this.cap = cap;
   }
   begin() { this.n = 0; }
-  push(matrix, color, owner, cells = null, wear = null) {
+  push(matrix, color, owner, cells = null, wear = null, variant = 0) {
     if (this.n >= this.cap) this.ensure(this.n + 1);
     this.mesh.setMatrixAt(this.n, matrix);
     this.mesh.instanceColor.setXYZ(this.n, color.r, color.g, color.b);
+    if (this.vars) this.aVar.setX(this.n, variant);
     if (this.skinned) {
       if (cells) this.cells.setXYZW(this.n, cells[0], cells[1], cells[2], cells[3]); else this.cells.setXYZW(this.n, -1, -1, -1, -1);
       this.wear.setXY(this.n, wear ? wear[0] : 0.5, wear ? wear[1] : 0);
@@ -89,6 +99,7 @@ class Pool {
     this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.instanceColor.needsUpdate = true;
     if (this.skinned) { this.cells.needsUpdate = true; this.wear.needsUpdate = true; }
+    if (this.vars) this.aVar.needsUpdate = true;
   }
   setMaterial(m) { this.material = m; this.mesh.material = m; }
   dispose() { this.group.remove(this.mesh); this.mesh.dispose(); }
@@ -124,6 +135,9 @@ export class TrafficView {
     this.skinMats = { paint: sk(this.mats.paint, { metalness: 0.12, roughness: 0.5 }), glass: sk(this.mats.glass, { metalness: 0.25, roughness: 0.18 }), dark: sk(this.mats.dark, {}) };
     // Rain and snow on the vehicles too: wet paint, snow on roofs and bonnets.
     for (const [m, key] of [[this.skinMats.paint, 'car_paint'], [this.skinMats.glass, 'car_glass'], [this.skinMats.dark, 'car_trim']]) viewer.weather?.patch(m, key);
+    // People: textured clothing, shoes, hair and faces (src/traffic/peds.js), one style per
+    // instance; hands are small skin-coloured spheres.
+    this.pedMats = { torso: pedMaterial(this.mats.cloth, 'torso'), leg: pedMaterial(this.mats.cloth, 'leg'), arm: pedMaterial(this.mats.cloth, 'arm'), head: pedMaterial(this.mats.skin, 'head') };
     const unit = { x: 0, y: 0, z: 0, sx: 1, sy: 1, sz: 1 };
     const boxGeo = () => partGeometry(partFaces({ ...unit, shape: 'box' }));
     this.pools = {
@@ -134,9 +148,11 @@ export class TrafficView {
       wheel: new Pool(g, wheel, this.mats.wheel, 'vehicle_wheels'),
       tail: new Pool(g, box, this.mats.lamp, 'vehicle_taillights', false),
       head: new Pool(g, box, this.mats.lamp, 'vehicle_headlights', false),
-      torso: new Pool(g, box, this.mats.cloth, 'pedestrian_torso'),
-      limb: new Pool(g, box, this.mats.cloth, 'pedestrian_limbs'),
-      skin: new Pool(g, head, this.mats.skin, 'pedestrian_head'),
+      torso: new Pool(g, pedBoxGeometry('torso'), this.pedMats.torso, 'pedestrian_torso', true, false, true),
+      leg: new Pool(g, pedBoxGeometry('leg'), this.pedMats.leg, 'pedestrian_legs', true, false, true),
+      arm: new Pool(g, pedBoxGeometry('arm'), this.pedMats.arm, 'pedestrian_arms', true, false, true),
+      skin: new Pool(g, new THREE.SphereGeometry(0.5, 12, 8), this.pedMats.head, 'pedestrian_head', true, false, true),
+      hand: new Pool(g, new THREE.SphereGeometry(0.5, 6, 4), this.mats.skin, 'pedestrian_hands'),
       lamp: new Pool(g, head, this.mats.lamp, 'signal_lamps', false),
     };
     // Headlight beams on the road at night (additive decals).
@@ -221,7 +237,8 @@ export class TrafficView {
     for (const [k, pool] of Object.entries(P)) {
       if (k === 'beam' || k === 'shadow' || k === 'glare' || k === 'glow') { pool.mesh.visible = !this.semantic; continue; }
       const S = this.skinMats;
-      const real = { paint: S.paint, cabin: S.glass, glass: M.glass, dark: S.dark, wheel: M.wheel, tail: M.lamp, head: M.lamp, torso: M.cloth, limb: M.cloth, skin: M.skin, lamp: M.lamp }[k];
+      const D = this.pedMats;
+      const real = { paint: S.paint, cabin: S.glass, glass: M.glass, dark: S.dark, wheel: M.wheel, tail: M.lamp, head: M.lamp, torso: D.torso, leg: D.leg, arm: D.arm, skin: D.head, hand: M.skin, lamp: M.lamp }[k];
       pool.setMaterial(this.semantic ? M.sem : real);
     }
     this.applyStaticColours();
@@ -370,42 +387,52 @@ export class TrafficView {
       // 5 / 6 walking to / from a seat.
       const walking = !p.fall && (p.state === 0 || p.state === 2 || p.state === 5 || p.state === 6);
       const sw = walking ? Math.sin(p.gait) * 0.5 : 0;
-      const shirt = this.semantic ? SEM.person : (p.shirtHex ?? SHIRTS[p.shirt % SHIRTS.length]);
-      const trousers = this.semantic ? SEM.person : TROUSERS[p.id % TROUSERS.length];
-      const skin = this.semantic ? SEM.person : SKIN[p.id % SKIN.length];
+      const at = (list, i) => list[((i % list.length) + list.length) % list.length];   // the player's id is -1
+      const shirt = this.semantic ? SEM.person : (p.shirtHex ?? at(SHIRTS, p.shirt ?? 0));
+      const trousers = this.semantic ? SEM.person : at(TROUSERS, p.id);
+      const skin = this.semantic ? SEM.person : at(SKIN, p.id);
+      // Styles (texture rows): top, trousers and shoes, hair; fixed per person.
+      const hsh = Math.imul((p.id | 0) + 7, 2654435761) >>> 0;
+      const vTop = hsh % PED_VARIANTS, vLeg = (hsh >>> 8) % PED_VARIANTS, vHead = (hsh >>> 16) % PED_VARIANTS;
       if (p.state === 3) {
         // Seated: hips on the seat (0.47 m), thighs forward, shins down, hands in the lap.
-        const part = (pool, col, x, y, z, sx, sy, sz, rz = 0) => {
+        const part = (pool, col, x, y, z, sx, sy, sz, rz = 0, vr = 0) => {
           e.set(0, 0, rz); q.setFromEuler(e);
           local.compose(pos.set(x, y, z), q, sc.set(sx, sy, sz));
-          P[pool].push(m.multiplyMatrices(base, local), c.set(col), p);
+          P[pool].push(m.multiplyMatrices(base, local), c.set(col), p, null, null, vr);
         };
-        part('torso', shirt, -0.1, 0.77, 0, 0.24, 0.6, 0.42, 0.06);
-        part('skin', skin, -0.07, 1.21, 0, 0.21, 0.24, 0.2);
+        part('torso', shirt, -0.1, 0.77, 0, 0.24, 0.6, 0.42, 0.06, vTop);
+        part('skin', skin, -0.07, 1.21, 0, 0.21, 0.24, 0.2, 0, vHead);
         for (const side of [-1, 1]) {
-          part('limb', trousers, 0.13, 0.47, side * 0.1, 0.46, 0.16, 0.15);
-          part('limb', trousers, 0.35, 0.24, side * 0.1, 0.15, 0.46, 0.14);
-          part('limb', shirt, 0.02, 0.86, side * 0.24, 0.09, 0.46, 0.09, 0.55);
+          part('leg', trousers, 0.13, 0.47, side * 0.1, 0.46, 0.16, 0.15, 0, vLeg);
+          part('leg', trousers, 0.35, 0.24, side * 0.1, 0.15, 0.46, 0.14, 0, vLeg);
+          part('arm', shirt, 0.02, 0.86, side * 0.24, 0.09, 0.46, 0.09, 0.55, vTop);
+          part('hand', skin, 0.2, 0.66, side * 0.18, 0.085, 0.085, 0.085);
         }
         continue;
       }
       // Torso and head.
       local.compose(pos.set(0, 1.18, 0), q.identity(), sc.set(0.24, 0.6, 0.42));
-      P.torso.push(m.multiplyMatrices(base, local), c.set(shirt), p);
+      P.torso.push(m.multiplyMatrices(base, local), c.set(shirt), p, null, null, vTop);
       local.compose(pos.set(0.02, 1.62, 0), q.identity(), sc.set(0.21, 0.24, 0.2));
-      P.skin.push(m.multiplyMatrices(base, local), c.set(skin), p);
+      P.skin.push(m.multiplyMatrices(base, local), c.set(skin), p, null, null, vHead);
       // Legs and arms swing about the lateral (z) axis at hip and shoulder.
       for (const [side, phase] of [[-1, 1], [1, -1]]) {
         e.set(0, 0, sw * phase);
         q.setFromEuler(e);
         local.compose(pos.set(0, 0.88, side * 0.1), q, sc.set(1, 1, 1));
-        local.multiply(new THREE.Matrix4().compose(new THREE.Vector3(0, -0.44, 0), new THREE.Quaternion(), new THREE.Vector3(0.16, 0.88, 0.15)));
-        P.limb.push(m.multiplyMatrices(base, local), c.set(trousers), p);
+        local.multiply(this._legT ??= new THREE.Matrix4().compose(new THREE.Vector3(0, -0.44, 0), new THREE.Quaternion(), new THREE.Vector3(0.16, 0.88, 0.15)));
+        P.leg.push(m.multiplyMatrices(base, local), c.set(trousers), p, null, null, vLeg);
         e.set(0, 0, -sw * phase * 0.8);
         q.setFromEuler(e);
         local.compose(pos.set(0, 1.45, side * 0.27), q, sc.set(1, 1, 1));
-        local.multiply(new THREE.Matrix4().compose(new THREE.Vector3(0, -0.29, 0), new THREE.Quaternion(), new THREE.Vector3(0.09, 0.58, 0.09)));
-        P.limb.push(m.multiplyMatrices(base, local), c.set(shirt), p);
+        const shoulder = this._sh ??= new THREE.Matrix4();
+        shoulder.copy(local);
+        local.multiply(this._armT ??= new THREE.Matrix4().compose(new THREE.Vector3(0, -0.29, 0), new THREE.Quaternion(), new THREE.Vector3(0.09, 0.58, 0.09)));
+        P.arm.push(m.multiplyMatrices(base, local), c.set(shirt), p, null, null, vTop);
+        // The hand at the end of the arm.
+        shoulder.multiply(this._handT ??= new THREE.Matrix4().compose(new THREE.Vector3(0, -0.62, 0), new THREE.Quaternion(), new THREE.Vector3(0.085, 0.085, 0.085)));
+        P.hand.push(m.multiplyMatrices(base, shoulder), c.set(skin), p);
       }
     }
   }
@@ -429,7 +456,7 @@ export class TrafficView {
   // Picking: nearest vehicle body or pedestrian torso along the ray.
   pick(raycaster) {
     if (!this.group.visible) return null;
-    const targets = [this.pools.paint, this.pools.cabin, this.pools.torso, this.pools.limb, this.pools.glass];
+    const targets = [this.pools.paint, this.pools.cabin, this.pools.torso, this.pools.leg, this.pools.arm, this.pools.glass];
     let best = null;
     for (const pool of targets) {
       if (!pool.n) continue;

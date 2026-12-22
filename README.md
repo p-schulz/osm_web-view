@@ -42,6 +42,7 @@ No build step; three.js and earcut are vendored.
 - Top-down camera, minimap, district names
 - Phone-booth jobs
 - Classic mode: heat, police, weapons and a tank (a banner and an arrow show where it stands)
+- Pedestrians with textured clothes, shoes and hair
 - Optional blood and splatter: pedestrians can be run over, and the tyres leave red tracks
 
 <table>

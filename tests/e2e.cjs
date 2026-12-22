@@ -457,6 +457,15 @@ const synthetic = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic.js
   ok(poles.lamps > 0 && poles.signs > 0 && poles.before.lamp && poles.before.sign && !poles.after.lamp && !poles.after.sign && poles.knocked === 2
     && poles.fallen.length === 2 && poles.fallen.every(f => f.parts > 0 && f.th > 1) && poles.dark, `poles knocked down ${JSON.stringify(poles)}`);
   console.log(`poles: ${poles.lamps} lamp posts and ${poles.signs} sign posts can be run over; knocked 2, fallen ${JSON.stringify(poles.fallen)}`);
+  // Pedestrians wear textures (clothing, shoes, hair), one style per person, and have hands.
+  const peds = await def.evaluate(() => {
+    const S = window.__viewer.scene, get = n => S.getObjectByName(n);
+    const T = get('pedestrian_torso'), L = get('pedestrian_legs'), A = get('pedestrian_arms'), H = get('pedestrian_head'), K = get('pedestrian_hands');
+    const styles = new Set(Array.from(T.geometry.attributes.aVar.array.slice(0, T.count)));
+    return { torso: T.count, legs: L.count, arms: A.count, heads: H.count, hands: K.count, textured: [T, L, A, H].every(m => !!m.material.map), styles: styles.size };
+  });
+  ok(peds.torso > 5 && peds.legs >= 2 * peds.torso && peds.arms === 2 * peds.torso && peds.hands === 2 * peds.torso && peds.textured && peds.styles >= 4, `textured pedestrians ${JSON.stringify(peds)}`);
+  console.log(`pedestrians: ${peds.torso} drawn, ${peds.styles} clothing styles in view, textured ${peds.textured}`);
   const dm = await def.evaluate(() => { const g = window.__game; return { half: g.half, classic: g.classic.on, hud: !document.querySelector('#classicHud').hidden, edges: g.result.stats.roadEdges, cell: g.world.cell, relief: g.result.meshes.some(m => m.group === 'ground') }; });
   ok(/Stuttgart/.test(offer.label) && /full extent/.test(offer.info) && offer.focus === 'btn-default' && offer.terrainOff, `default map offered (terrain off) ${JSON.stringify(offer)}`);
   ok(dm.half === 200 && dm.classic && dm.hud && dm.edges > 10 && dm.cell === 1, `default map over its full bounds, classic mode ${JSON.stringify(dm)}`);

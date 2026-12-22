@@ -516,6 +516,26 @@ spirit of late-1990s game cars; nothing comes from an existing game.
   The new shapes add about 20 triangles per parked car.
 - **Semantic view** is unchanged: flat class colours, no textures and no shadows.
 
+## Pedestrian textures
+
+People (simulated pedestrians, the free-roam walker, police officers) wear procedural textures
+(`src/traffic/peds.js`): one small texture per body part (torso, leg, arm, head), drawn in the
+browser at load, eight styles each, one row per style. Each person keeps a style per part,
+picked from its id.
+- **Tops:** T-shirt, shirt with collar and buttons, open jacket over a light shirt, hoodie
+  (front pocket, drawstrings, the hood lying on the back and seen from above), striped top,
+  zip jacket with a stand-up collar, long coat with a belt, and a vest with a backpack and
+  its straps. Sleeves follow the top (stripes, cuffs, white shirt cuffs).
+- **Trousers and shoes:** jeans (seams), chinos and suit trousers (creases), joggers with a
+  white side stripe; black shoes, white sneakers, brown boots or grey trainers with soles.
+- **Heads:** short dark or brown hair, long blond or black hair (down the back), grey hair, a
+  bald head, a blue cap with a brim, a bun; eyes, brows and a mouth on the face.
+- **Hands:** small skin-coloured spheres at the ends of the arms (and in the lap when seated).
+- **Colour:** the alpha channel marks what takes the person's colour (cloth by the shirt and
+  trouser colours, skin by the skin tone); shoes, buttons, zips, stripes, hair and eyes keep
+  their own colours. Nearest-neighbour sampling, like the vehicle skins, keeps them crisp
+  from above. The semantic colour mode stays flat (person red).
+
 ## Roof stairs
 
 ![Roof stairs on Monaco buildings](roof-stairs.jpg)
@@ -1169,6 +1189,9 @@ kerb-high barrier and is stopped by a fence.
 
 Tank hint and key help (e2e): classic mode on the default map starts the tank hint (arrow
 target in its green); the key help is gone after 15 s. Terrain is off by default on both pages.
+
+Pedestrian textures (e2e): on the default map the people in view have textured torsos, legs,
+arms and heads, two legs, arms and hands each, and at least four clothing styles among them.
 
 Blood (e2e): with the start-screen checkbox on, a pedestrian knocked down leaves one pool and
 at least two splats; U turns it off, hides the stains and stores the choice.
